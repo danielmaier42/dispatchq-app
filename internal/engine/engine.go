@@ -1478,14 +1478,19 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 		if resume := gate.BlockedUntil(); !resume.IsZero() {
 			rec.ResumeAt = &resume
 		}
-		_ = e.store.UpdateState(func(st *store.State) error {
+		// The waiting session is what the job continues once the limit resets;
+		// losing it to a write that failed once would start the job over in a
+		// fresh session and do its work a second time.
+		if err := e.store.UpdateStateRetrying(func(st *store.State) error {
 			st.SetPendingResume(t.ID, res.SessionID, providerID)
 			// The work is not done. A one-shot task started by hand after an
 			// earlier run had already marked it done would otherwise never be
 			// due again, so it would neither resume nor move to another provider.
 			st.ClearCompletedOnce(t.ID)
 			return nil
-		})
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "dispatchqd: task %s: keep the session waiting for the limit to reset: %v\n", t.ID, err)
+		}
 	default:
 		if how.interrupted && e.resumeAfterInterrupt(t, rec, providerID, res.SessionConfirmed) {
 			rec.Error += "; " + resumeAfterInterruptNote
@@ -1581,7 +1586,10 @@ func (e *Engine) resumeAfterInterrupt(t task.Task, rec store.Run, providerID str
 		fmt.Fprintf(os.Stderr, "dispatchqd: task %s: read the queue: %v (planning the continuation anyway)\n", t.ID, err)
 	}
 	resumed := false
-	err := e.store.UpdateState(func(st *store.State) error {
+	// Retiring because this write failed once would drop the half-done job
+	// from the queue, so it is tried again like the retire it replaces.
+	err := e.store.UpdateStateRetrying(func(st *store.State) error {
+		resumed = false
 		// A task whose completion is recorded with its removal still owed
 		// finished: the run met here ended after that, unrecorded.
 		if st.IsCompletedOnce(t.ID) && st.IsRemovalOwed(t.ID) {

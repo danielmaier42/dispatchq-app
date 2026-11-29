@@ -307,6 +307,15 @@ func (s *Store) RetireTask(taskID string, oneShot bool) error {
 	})
 }
 
+// UpdateStateRetrying is UpdateState for a change the run bookkeeping depends
+// on, such as the session a paused or cut-off run continues: a write that fails
+// for a reason that can pass is tried again (see retry). fn reads the state
+// afresh on every attempt, so it must decide from what it is given, not from
+// what an earlier attempt saw.
+func (s *Store) UpdateStateRetrying(fn func(*State) error) error {
+	return s.retry(func() error { return s.UpdateState(fn) })
+}
+
 // dequeue takes the task out of the queue; one not listed is already out.
 func (s *Store) dequeue(taskID string) error {
 	cfg, err := s.LoadConfig()

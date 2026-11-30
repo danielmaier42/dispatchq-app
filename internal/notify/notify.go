@@ -16,7 +16,9 @@ import (
 
 // Notification is a single message to deliver. It is kept on disk while a
 // channel still has to deliver it (the daemon's delivery outbox), hence the
-// JSON names.
+// JSON names. Every notification goes out at the channels' normal priority.
+// Outbox entries left by releases that pushed failures at high priority still
+// carry a "priority" field; decoding ignores it, so their retry is normal too.
 type Notification struct {
 	Title   string `json:"title"`
 	Message string `json:"message"`
@@ -43,21 +45,7 @@ type Notification struct {
 	// or that sent it, for the inbox. Channels ignore them.
 	TaskID   string `json:"task_id,omitempty"`
 	TaskName string `json:"task_name,omitempty"`
-	// Priority asks the phone channels to make more noise: Pushover sends it
-	// as priority 1 (bypasses quiet hours), ntfy as "high". Channels without
-	// priorities ignore it.
-	Priority Priority `json:"priority,omitempty"`
 }
-
-// Priority is how urgently a notification asks to be noticed.
-type Priority int
-
-const (
-	// PriorityNormal is every notification that is not about something broken.
-	PriorityNormal Priority = 0
-	// PriorityHigh is for a failure: something stopped working unattended.
-	PriorityHigh Priority = 1
-)
 
 // IsWebURL reports whether s is an absolute http or https URL — the only kind
 // of link a notification carries, because it is opened on click without
@@ -193,9 +181,6 @@ func (p Pushover) Deliver(ctx context.Context, n Notification) (string, error) {
 	}
 	if n.URL != "" {
 		form.Set("url", n.URL)
-	}
-	if n.Priority == PriorityHigh {
-		form.Set("priority", "1")
 	}
 	reply, err := post(ctx, p.Client, "pushover", endpoint, "application/x-www-form-urlencoded", form.Encode(), nil)
 	return receiptField(reply, "request"), err

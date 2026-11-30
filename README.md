@@ -528,10 +528,10 @@ explains it.
 - **Notifications** natively on macOS and, optionally, to
   [Pushover](https://pushover.net), an [ntfy](https://ntfy.sh) topic, or any
   incoming webhook (Slack, Discord, Home Assistant, n8n) with a JSON body you
-  template. Failures always notify, with high priority on the phone, once per
-  failing streak, and again when the task works; successes only if the task
-  opts in. A notification a channel could not take (no network in a short
-  wake) is tried again for a day. Every
+  template. Failures always notify, once per failing streak, and again when
+  the task works; successes only if the task opts in. A notification a
+  channel could not take (no network in a short wake) is tried again for a
+  day. Every
   notification also lands in the app's **Notifications** view, and clicking the
   macOS banner marks it read there and opens what it is about — the artifact,
   the run's log, the link. See [When DispatchQ notifies](#when-dispatchq-notifies).
@@ -2338,7 +2338,7 @@ webhook) and to the **Notifications** view. What is announced, and how often:
 
 | Event | Announced | Phone priority |
 |-------|-----------|----------------|
-| A run fails, or hits a login problem | The first failure of a streak. Further failures of the same task are not pushed: its row in the Notifications view counts them ("failing since 08:00 (5 times)"). After 12 hours of failing it is pushed once more as a reminder. The message names the run id, which finds the run in the Log. | High (Pushover priority 1, ntfy *high*) |
+| A run fails, or hits a login problem | The first failure of a streak. Further failures of the same task are not pushed: its row in the Notifications view counts them ("failing since 08:00 (5 times)"). After 12 hours of failing it is pushed once more as a reminder. The message names the run id, which finds the run in the Log. | Normal |
 | The task works again | Once, with the run that ended the streak ("Failed 5 times since 08:00; this run succeeded."). Replaces the task's own success notification for that run. | Normal |
 | A run succeeds | Only when the task opts in (*Notify on result*). | Normal |
 | A provider is paused by its rate limit | Once per pause, when the pause lasts 2 hours or more, counted from the first limit (back-to-back short pauses add up). Shorter pauses resume by themselves and are not announced. | Normal |

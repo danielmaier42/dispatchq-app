@@ -12,7 +12,20 @@ import (
 	"testing"
 )
 
-func TestPushoverSendsFailuresWithHighPriorityAndReturnsTheRequestID(t *testing.T) {
+// legacyFailure is a failure push as an outbox kept it before failures went
+// out at normal priority.
+const legacyFailure = `{"title":"t","message":"m","kind":"failure","priority":1}`
+
+func decodeLegacyFailure(t *testing.T) Notification {
+	t.Helper()
+	var n Notification
+	if err := json.Unmarshal([]byte(legacyFailure), &n); err != nil {
+		t.Fatalf("decode legacy outbox entry: %v", err)
+	}
+	return n
+}
+
+func TestPushoverSendsFailuresAtNormalPriorityAndReturnsTheRequestID(t *testing.T) {
 	var priorities []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -22,43 +35,38 @@ func TestPushoverSendsFailuresWithHighPriorityAndReturnsTheRequestID(t *testing.
 	defer srv.Close()
 	p := Pushover{Token: "tok", UserKey: "usr", URL: srv.URL}
 
-	receipt, err := p.Deliver(context.Background(), Notification{Title: "t", Message: "m", Priority: PriorityHigh})
+	receipt, err := p.Deliver(context.Background(), decodeLegacyFailure(t))
 	if err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if receipt != "5042853c-402d-4a18-abcb-168734a801de" {
 		t.Fatalf("receipt = %q", receipt)
 	}
-	if _, err := p.Deliver(context.Background(), Notification{Title: "t", Message: "m"}); err != nil {
-		t.Fatalf("Deliver: %v", err)
-	}
-	if len(priorities) != 2 || priorities[0] != "1" || priorities[1] != "" {
-		t.Fatalf("priorities = %q, want high then none", priorities)
+	if len(priorities) != 1 || priorities[0] != "" {
+		t.Fatalf("priorities = %q, want none (normal)", priorities)
 	}
 }
 
-func TestNtfySendsFailuresWithHighPriorityAndReturnsTheMessageID(t *testing.T) {
-	var got []int
+func TestNtfySendsFailuresAtNormalPriorityAndReturnsTheMessageID(t *testing.T) {
+	var bodies []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Priority int `json:"priority"`
-		}
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		got = append(got, body.Priority)
+		bodies = append(bodies, body)
 		_, _ = io.WriteString(w, `{"id":"sPs71M8A2T","event":"message"}`)
 	}))
 	defer srv.Close()
 	n := Ntfy{Server: srv.URL, Topic: "dispatchq"}
 
-	receipt, err := n.Deliver(context.Background(), Notification{Title: "t", Message: "m", Priority: PriorityHigh})
+	receipt, err := n.Deliver(context.Background(), decodeLegacyFailure(t))
 	if err != nil || receipt != "sPs71M8A2T" {
 		t.Fatalf("Deliver = %q, %v", receipt, err)
 	}
-	if _, err := n.Deliver(context.Background(), Notification{Title: "t", Message: "m"}); err != nil {
-		t.Fatalf("Deliver: %v", err)
+	if len(bodies) != 1 {
+		t.Fatalf("ntfy received %d messages, want 1", len(bodies))
 	}
-	if len(got) != 2 || got[0] != ntfyHighPriority || got[1] != 0 {
-		t.Fatalf("priorities = %v, want high (4) then the default", got)
+	if p, ok := bodies[0]["priority"]; ok {
+		t.Fatalf("ntfy priority = %v, want the default (absent)", p)
 	}
 }
 

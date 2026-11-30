@@ -47,10 +47,6 @@ func (t Ntfy) Notify(ctx context.Context, n Notification) error {
 	return err
 }
 
-// ntfyHighPriority is ntfy's "high" priority: a longer vibration and a
-// pop-over on the phone, short of the "urgent" level that overrides silence.
-const ntfyHighPriority = 4
-
 // Deliver publishes the notification to the topic and returns the message id
 // ntfy assigned. A link is sent as ntfy's click action, so tapping the
 // notification on the phone opens it.
@@ -63,19 +59,15 @@ func (t Ntfy) Deliver(ctx context.Context, n Notification) (string, error) {
 		return "", fmt.Errorf("ntfy: %w", err)
 	}
 	payload := struct {
-		Topic    string `json:"topic"`
-		Title    string `json:"title"`
-		Message  string `json:"message"`
-		Click    string `json:"click,omitempty"`
-		Priority int    `json:"priority,omitempty"`
+		Topic   string `json:"topic"`
+		Title   string `json:"title"`
+		Message string `json:"message"`
+		Click   string `json:"click,omitempty"`
 	}{
 		Topic:   strings.TrimSpace(t.Topic),
 		Title:   n.Title,
 		Message: n.Message,
 		Click:   n.URL,
-	}
-	if n.Priority == PriorityHigh {
-		payload.Priority = ntfyHighPriority
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

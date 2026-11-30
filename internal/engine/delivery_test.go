@@ -157,7 +157,7 @@ func TestPendingDeliverySurvivesARestart(t *testing.T) {
 	fc := clock.NewFake(time.Date(2026, 11, 9, 3, 15, 0, 0, time.UTC))
 	e, st, chans, _, _ := newDeliveryEngine(t, fc)
 	chans.phone.fail(errNoDNS)
-	e.send(notify.Notification{Title: "raised before the restart", Priority: notify.PriorityHigh})
+	e.send(notify.Notification{Title: "raised before the restart"})
 
 	// The next daemon on the same data directory takes it over.
 	next, _ := newTestEngine(t, &stub{}, fc)
@@ -169,7 +169,7 @@ func TestPendingDeliverySurvivesARestart(t *testing.T) {
 	next.retryDeliveries(false)
 
 	got := phone.received()
-	if len(got) != 1 || got[0].Title != "raised before the restart" || got[0].Priority != notify.PriorityHigh {
+	if len(got) != 1 || got[0].Title != "raised before the restart" {
 		t.Fatalf("after the restart pushover received %+v", got)
 	}
 	if list := pending(t, st); len(list) != 0 {

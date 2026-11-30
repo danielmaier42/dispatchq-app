@@ -11,7 +11,6 @@ import (
 
 	"github.com/danielmaier42/claudeq/internal/clock"
 	"github.com/danielmaier42/claudeq/internal/executor"
-	"github.com/danielmaier42/claudeq/internal/notify"
 	"github.com/danielmaier42/claudeq/internal/provider"
 	"github.com/danielmaier42/claudeq/internal/store"
 	"github.com/danielmaier42/claudeq/internal/task"
@@ -90,8 +89,8 @@ func TestRepeatedFailuresPushOnceAndTheRecoveryOnce(t *testing.T) {
 		t.Fatalf("three failures pushed %d notifications, want 1: %+v", len(msgs), msgs)
 	}
 	first := msgs[0]
-	if first.Priority != notify.PriorityHigh || !strings.Contains(first.Message, "Run run-1") {
-		t.Fatalf("failure push = %+v, want high priority naming the run", first)
+	if !strings.Contains(first.Message, "Run run-1") {
+		t.Fatalf("failure push = %+v, want it naming the run", first)
 	}
 	entries := inbox(t, st)
 	if len(entries) != 1 || entries[0].Title != "DispatchQ ✗ watch failing since 08:00 (3 times)" || entries[0].RunID != "run-3" {
@@ -104,7 +103,7 @@ func TestRepeatedFailuresPushOnceAndTheRecoveryOnce(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("after the recovery %d notifications, want 2: %+v", len(msgs), msgs)
 	}
-	if rec := msgs[1]; rec.Title != "DispatchQ ✓ watch works again" || rec.Kind != store.InboxKindSuccess || rec.Priority != notify.PriorityNormal {
+	if rec := msgs[1]; rec.Title != "DispatchQ ✓ watch works again" || rec.Kind != store.InboxKindSuccess {
 		t.Fatalf("recovery push = %+v", rec)
 	}
 	if open, _ := st.FailingTasks(); len(open) != 0 {

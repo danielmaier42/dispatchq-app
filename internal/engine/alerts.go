@@ -45,10 +45,10 @@ type pauseEpisode struct {
 }
 
 // notifyOutcome announces a finished run. Failures and auth problems notify
-// (FA-35/FA-38) with high priority, once per failing streak: the first failure
-// is pushed, further ones only update that notification's inbox entry, a
-// reminder goes out after FailureReminderAfter, and the first success after
-// the streak is pushed as a recovery. Successes notify otherwise only when the
+// (FA-35/FA-38) once per failing streak, at normal priority like every other
+// push: the first failure is pushed, further ones only update that
+// notification's inbox entry, a reminder goes out after FailureReminderAfter,
+// and the first success after the streak is pushed as a recovery. Successes notify otherwise only when the
 // task opted in via NotifyOnResult, with the last result message. A
 // rate-limit pause is announced once it lasts PauseNotifyAfter. A cancellation
 // is not announced at all: the operator asked for it, and the Log records it.
@@ -79,7 +79,7 @@ func (e *Engine) notifyOutcome(t task.Task, rec store.Run, resultText string) {
 // failureNotification is what a failed run says on its own.
 func failureNotification(t task.Task, rec store.Run, msg string) notify.Notification {
 	n := notify.Notification{
-		Kind: store.InboxKindFailure, Priority: notify.PriorityHigh,
+		Kind:  store.InboxKindFailure,
 		RunID: rec.RunID, TaskID: rec.TaskID, TaskName: rec.TaskName,
 	}
 	if rec.Status == store.StatusAuthError {

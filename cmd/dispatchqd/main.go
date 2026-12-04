@@ -377,7 +377,7 @@ func cmdRun(args []string) error {
 			ChooseFile:   plat.chooseFile,
 			OpenTerminal: plat.openTerminal,
 			WakeError:    eng.WakeError, WarmFileAccess: plat.warmFileAccess, Updates: updates,
-			LimitedUntil: eng.LimitedUntil, BlockedProviders: eng.BlockedProviders, BlockReasons: eng.BlockReasons,
+			LimitedUntil: eng.LimitedUntil, BlockedProviders: eng.BlockedProviders, BlockReasons: eng.BlockReasons, ReopenLimit: eng.ReopenLimit,
 			Holds: eng.Holds, RunningOn: eng.RunningOn,
 			NotifyStatus: plat.notifyStatus,
 			Feedback:     feedback.New(asides), OSVersion: plat.osVersion,

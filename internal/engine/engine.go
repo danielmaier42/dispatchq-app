@@ -111,6 +111,15 @@ func (e *Engine) LiftAccountBlock(providerID string) {
 	e.gates.For(providerID).Lift(string(provider.BlockCreditExhausted), string(provider.BlockBillingRefused))
 }
 
+// ReopenLimit ends a provider's ordinary rate limit before its announced reset,
+// once a reading of its allowance taken at readAt found room in every window:
+// the provider reset the allowance early, say after a manual reset of the
+// account. An account block stays. It reports whether the gate reopened; the
+// sessions waiting on it resume on the scheduler's next pass.
+func (e *Engine) ReopenLimit(providerID string, readAt time.Time) bool {
+	return e.gates.For(providerID).LiftLimit(readAt)
+}
+
 // SetLimits gives the engine each provider's last allowance reading, which is
 // what a pool picks its member by. f should answer from memory: it is asked on
 // the scheduler's pass. Without it every pool member counts as unread, and a

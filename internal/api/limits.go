@@ -60,7 +60,9 @@ type blockView struct {
 // readings and costs nothing; with it, readings older than half a minute are
 // taken again — what opening the dashboard and View > Refresh ask for. With
 // ?ping=1 as well, every enabled account on an API key is pinged first, so its
-// credit is proven now: what the Dashboard's Read now button asks for.
+// credit is proven now, and a rate limit whose account the reading shows with
+// room in every window again ends early: what the Dashboard's Read now button
+// asks for.
 func (s *server) listLimits(w http.ResponseWriter, r *http.Request) {
 	set, ok := s.providerSet(w)
 	if !ok {
@@ -73,7 +75,18 @@ func (s *server) listLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limits := s.d.Limits.Get(r.Context(), insts, r.URL.Query().Get("fresh") == "1")
-	if s.d.Credits != nil && r.URL.Query().Get("ping") == "1" {
+	readNow := r.URL.Query().Get("ping") == "1"
+	if readNow && s.d.ReopenLimit != nil {
+		// A limit the provider has already reset (a manual reset of the
+		// account, say) would otherwise hold the queue until the reset time
+		// the run was told; a reading with room in every window ends it.
+		for i, inst := range insts {
+			if inst.Enabled && limits[i].HasRoom() {
+				s.d.ReopenLimit(inst.ID, limits[i].UpdatedAt)
+			}
+		}
+	}
+	if s.d.Credits != nil && readNow {
 		var keyed []provider.Instance
 		for i, inst := range insts {
 			if inst.Enabled && limits[i].APIKey {

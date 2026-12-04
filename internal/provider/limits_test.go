@@ -195,3 +195,23 @@ func TestLimitMonitorLoopReadsAtStartAndOnEveryTick(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestLimitsHasRoom(t *testing.T) {
+	room := []LimitWindow{{ID: "five_hour", UsedPercent: 20}, {ID: "week", UsedPercent: 62}}
+	cases := []struct {
+		name string
+		l    Limits
+		want bool
+	}{
+		{"room in every window", Limits{State: LimitsOK, Windows: room}, true},
+		{"a window used up", Limits{State: LimitsOK, Windows: []LimitWindow{{ID: "week", UsedPercent: 100}}}, false},
+		{"one model's week used up", Limits{State: LimitsOK, Windows: room, ModelLimited: true}, false},
+		{"the read failed", Limits{State: LimitsUnavailable, Windows: room}, false},
+		{"nothing to read", Limits{State: LimitsUnsupported, APIKey: true}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.l.HasRoom(); got != tc.want {
+			t.Errorf("%s: HasRoom = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

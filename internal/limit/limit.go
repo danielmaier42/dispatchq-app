@@ -23,6 +23,9 @@ type Gate struct {
 	// plainUntil is the latest block without a reason: an ordinary limit's
 	// reset, which Lift must leave standing.
 	plainUntil time.Time
+	// plainSince is when an ordinary limit last closed the gate. A reading of
+	// the allowance only says the limit is gone when it was taken after that.
+	plainSince time.Time
 	// reason names what closed the gate when that was more than a used-up
 	// allowance window (a provider.Block); it is only read while blocked.
 	reason string
@@ -52,9 +55,32 @@ func (g *Gate) BlockBecause(until time.Time, reason string) {
 	}
 	if reason != "" {
 		g.reason = reason
-	} else if until.After(g.plainUntil) {
-		g.plainUntil = until
+	} else if until.After(g.now()) {
+		g.plainSince = g.now()
+		if until.After(g.plainUntil) {
+			g.plainUntil = until
+		}
 	}
+}
+
+// LiftLimit ends an ordinary limit early, once a reading of the allowance taken
+// at readAt showed room in every window again: the provider reset the
+// allowance before the time it had announced. A reading taken before the limit
+// last closed the gate proves nothing, and an account block (a reason) stays,
+// since only a ping proves that one gone. It reports whether the gate reopened.
+func (g *Gate) LiftLimit(readAt time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	if !now.Before(g.plainUntil) || !readAt.After(g.plainSince) {
+		return false
+	}
+	g.plainUntil = time.Time{}
+	if g.reason != "" && now.Before(g.blockedUntil) {
+		return false
+	}
+	g.blockedUntil = time.Time{}
+	return true
 }
 
 // Lift ends an account block whose reason is one of reasons, once something

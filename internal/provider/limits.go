@@ -97,6 +97,20 @@ type Limits struct {
 	CheckedAt time.Time `json:"checked_at"`
 }
 
+// HasRoom reports whether the latest attempt read the allowance and found
+// every window short of used up: the account takes work now.
+func (l Limits) HasRoom() bool {
+	if l.State != LimitsOK || len(l.Windows) == 0 {
+		return false
+	}
+	for _, w := range l.Windows {
+		if w.UsedPercent >= 100 {
+			return false
+		}
+	}
+	return true
+}
+
 // DefaultLimitsInterval is how often the daemon reads every instance's limits
 // on its own. The windows move with use, and dispatchq's own runs trigger a read
 // when they end, so a quarter of an hour is enough for the rest: what other

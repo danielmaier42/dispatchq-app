@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielmaier42/claudeq/internal/clock"
+	"github.com/danielmaier42/claudeq/internal/limit"
 	"github.com/danielmaier42/claudeq/internal/provider"
 	"github.com/danielmaier42/claudeq/internal/store"
 )
@@ -151,5 +153,56 @@ func TestReadNowPingsAPIKeys(t *testing.T) {
 	}
 	if c := got[0].Credit; c == nil || c.Status != "ok" || c.Source != "ping" {
 		t.Fatalf("credit = %+v, want the ping's answer", c)
+	}
+}
+
+// usedStub reports the week used up to the given percentage.
+type usedStub struct {
+	stubAdapter
+	used float64
+}
+
+func (s usedStub) ReadLimits(context.Context, provider.Instance, provider.Host) (provider.LimitReading, error) {
+	return provider.LimitReading{Windows: []provider.LimitWindow{{ID: "week", Label: "Week", UsedPercent: s.used}}}, nil
+}
+
+// TestReadNowEndsALimitTheProviderReset: an account rate-limited until a reset
+// two days out, whose allowance the provider has reset since, takes work again
+// once Read now reads room in its windows. Opening the Dashboard does not, and
+// a reading with a window used up keeps the limit.
+func TestReadNowEndsALimitTheProviderReset(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		used     float64
+		query    string
+		reopened bool
+	}{
+		{"read now with room", 62, "?fresh=1&ping=1", true},
+		{"opening the dashboard", 62, "?fresh=1", false},
+		{"read now with the week used up", 100, "?fresh=1&ping=1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatalf("store.Open: %v", err)
+			}
+			reg := provider.NewRegistry(usedStub{stubAdapter{health: provider.Health{State: provider.HealthReady}}, tc.used})
+			// The limit was hit a minute ago, before any reading is taken.
+			gates := limit.NewGates(clock.NewFake(time.Now().Add(-time.Minute)))
+			gates.For(provider.DefaultInstanceID).Block(time.Now().Add(48 * time.Hour))
+			srv := httptest.NewServer(Handler(Deps{Store: st, Registry: reg, Providers: provider.NewChecker(reg),
+				Limits: provider.NewLimitMonitor(reg, nil), BlockedProviders: gates.Blocked,
+				ReopenLimit: func(id string, readAt time.Time) bool { return gates.For(id).LiftLimit(readAt) }}))
+			t.Cleanup(srv.Close)
+
+			var got []limitsView
+			do(t, srv, http.MethodGet, "/api/limits"+tc.query, nil).into(t, &got)
+			if open := gates.For(provider.DefaultInstanceID).Open(); open != tc.reopened {
+				t.Fatalf("gate open = %v, want %v", open, tc.reopened)
+			}
+			if blocked := got[0].Blocked != nil; blocked == tc.reopened {
+				t.Fatalf("answer blocked = %+v, want blocked %v", got[0].Blocked, !tc.reopened)
+			}
+		})
 	}
 }

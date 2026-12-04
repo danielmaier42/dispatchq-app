@@ -123,3 +123,35 @@ func TestLiftReopensOnlyAnAccountBlock(t *testing.T) {
 		t.Fatalf("after Lift the gate reopens at %v, want the limit's reset", got)
 	}
 }
+
+func TestLiftLimitEndsAnOrdinaryLimitOnALaterReading(t *testing.T) {
+	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	fc := clock.NewFake(start)
+	g := New(fc)
+
+	g.Block(start.Add(48 * time.Hour))
+	if g.LiftLimit(start.Add(-time.Minute)) || g.Open() {
+		t.Fatal("a reading taken before the limit reopened the gate")
+	}
+	fc.Advance(time.Minute)
+	if !g.LiftLimit(fc.Now()) || !g.Open() {
+		t.Fatal("a reading after the limit did not reopen the gate")
+	}
+	if g.LiftLimit(fc.Now()) {
+		t.Fatal("LiftLimit reported an open gate as reopened")
+	}
+
+	// An account block stays, with or without an ordinary limit beside it.
+	g.BlockBecause(fc.Now().Add(7*24*time.Hour), "credit_exhausted")
+	g.Block(fc.Now().Add(time.Hour))
+	fc.Advance(time.Minute)
+	if g.LiftLimit(fc.Now()) || g.Open() || g.Reason() != "credit_exhausted" {
+		t.Fatalf("LiftLimit ended an account block: open=%v reason=%q", g.Open(), g.Reason())
+	}
+	// Once the ordinary limit is lifted, a ping's Lift reopens the gate at once
+	// instead of holding it until that limit's reset.
+	g.Lift("credit_exhausted")
+	if !g.Open() {
+		t.Fatalf("after both lifts the gate stays closed until %v", g.BlockedUntil())
+	}
+}

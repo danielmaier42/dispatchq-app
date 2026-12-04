@@ -93,6 +93,10 @@ type Deps struct {
 	// account block (a provider.Block such as a used-up credit balance), which
 	// block it is. Optional (engine.Engine.BlockReasons).
 	BlockReasons func() map[string]string
+	// ReopenLimit ends a provider's ordinary rate limit early when a reading
+	// taken at readAt found room in every window, and reports whether it did.
+	// The Dashboard's Read now asks for it. Optional (engine.Engine.ReopenLimit).
+	ReopenLimit func(providerID string, readAt time.Time) bool
 	// RunningOn reports how many runs are in flight per provider instance,
 	// which the urgency the Dashboard shows takes into account. Optional
 	// (engine.Engine.RunningOn); nil counts none.

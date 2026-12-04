@@ -608,7 +608,12 @@ first. The window opens on the Dashboard:
   only the urgency value, without a running-task count; it turns
   green while the provider is above it. It is read without spending any usage
   (see [How much is left](#how-much-is-left)); the strip says how old the
-  reading is and **Read now** asks again. An account on an API key has no
+  reading is and **Read now** asks again. When that reading finds room in
+  every window of an account that is waiting out a rate limit (its provider
+  reset the allowance early, say after a manual reset), the wait ends at once:
+  the banner clears and the waiting sessions resume on the scheduler's next
+  pass instead of at the announced reset. A reading with a window still used
+  up keeps the wait. An account on an API key has no
   balance anyone can read, so DispatchQ proves its credit instead: once a day
   it sends the account a one-word ping (*Reply with the single word pong*, on
   Haiku, a fraction of a cent when it answers and nothing when it is refused),

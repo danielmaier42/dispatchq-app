@@ -64,11 +64,15 @@ type usageWindow struct {
 	ResetsAt    string   `json:"resets_at"`
 }
 
-// usageReport is the part of the usage endpoint's answer dispatchq shows: the
-// five-hour session window and the weekly window across all models.
+// usageReport is the part of the usage endpoint's answer dispatchq reads: the
+// five-hour session window and the weekly window across all models, which it
+// shows, and the weekly windows of single models, which only say whether that
+// model is limited.
 type usageReport struct {
-	FiveHour *usageWindow `json:"five_hour"`
-	SevenDay *usageWindow `json:"seven_day"`
+	FiveHour       *usageWindow `json:"five_hour"`
+	SevenDay       *usageWindow `json:"seven_day"`
+	SevenDayOpus   *usageWindow `json:"seven_day_opus"`
+	SevenDaySonnet *usageWindow `json:"seven_day_sonnet"`
 }
 
 // ReadLimits implements provider.LimitReader: the account's five-hour and
@@ -84,12 +88,12 @@ func (a *Adapter) ReadLimits(ctx context.Context, inst provider.Instance, h prov
 	if err != nil {
 		return provider.LimitReading{}, err
 	}
-	windows, err := a.readUsage(ctx, login.AccessToken)
+	reading, err := a.readUsage(ctx, login.AccessToken)
 	if err != nil {
 		return provider.LimitReading{}, err
 	}
-	plan, capacity := planOf(login.SubscriptionType, login.RateLimitTier)
-	return provider.LimitReading{Windows: windows, Plan: plan, Capacity: capacity}, nil
+	reading.Plan, reading.Capacity = planOf(login.SubscriptionType, login.RateLimitTier)
+	return reading, nil
 }
 
 // tierRe finds the multiplier in a rate-limit tier ("default_claude_max_20x").
@@ -113,10 +117,10 @@ func planOf(subscription, tier string) (string, float64) {
 }
 
 // readUsage asks the usage endpoint for the account's windows.
-func (a *Adapter) readUsage(ctx context.Context, token string) ([]provider.LimitWindow, error) {
+func (a *Adapter) readUsage(ctx context.Context, token string) (provider.LimitReading, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.usageURL(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("build usage request: %w", err)
+		return provider.LimitReading{}, fmt.Errorf("build usage request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("anthropic-beta", usageBeta)
@@ -124,31 +128,31 @@ func (a *Adapter) readUsage(ctx context.Context, token string) ([]provider.Limit
 	if err != nil {
 		// The client's error names the URL, never the header, so it is safe to
 		// pass on; it is cut to a line all the same.
-		return nil, fmt.Errorf("the Claude usage endpoint could not be reached (%s)", redact(err.Error()))
+		return provider.LimitReading{}, fmt.Errorf("the Claude usage endpoint could not be reached (%s)", redact(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("read Claude's usage answer: %w", err)
+		return provider.LimitReading{}, fmt.Errorf("read Claude's usage answer: %w", err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, errors.New("the stored Claude login was refused; it is renewed on the next run on this account")
+		return provider.LimitReading{}, errors.New("the stored Claude login was refused; it is renewed on the next run on this account")
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, errors.New("the Claude usage endpoint asked dispatchq to slow down; the next reading tries again")
+		return provider.LimitReading{}, errors.New("the Claude usage endpoint asked dispatchq to slow down; the next reading tries again")
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("the Claude usage endpoint answered %s", resp.Status)
+		return provider.LimitReading{}, fmt.Errorf("the Claude usage endpoint answered %s", resp.Status)
 	}
 	return parseUsage(body)
 }
 
 // parseUsage turns the endpoint's answer into the two windows the dashboard
-// shows. A window the account does not have is left out; an answer with
+// shows, and whether one model's own week is used up. A window the account does not have is left out; an answer with
 // neither is an error, because "no limits" is not something Claude says.
-func parseUsage(body []byte) ([]provider.LimitWindow, error) {
+func parseUsage(body []byte) (provider.LimitReading, error) {
 	var rep usageReport
 	if err := json.Unmarshal(body, &rep); err != nil {
-		return nil, fmt.Errorf("the Claude usage answer is not in a format dispatchq understands: %w", err)
+		return provider.LimitReading{}, fmt.Errorf("the Claude usage answer is not in a format dispatchq understands: %w", err)
 	}
 	var out []provider.LimitWindow
 	for _, w := range []struct {
@@ -168,9 +172,17 @@ func parseUsage(body []byte) ([]provider.LimitWindow, error) {
 		out = append(out, lw)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("the Claude usage answer named no limit windows")
+		return provider.LimitReading{}, errors.New("the Claude usage answer named no limit windows")
 	}
-	return out, nil
+	// One model's week (Opus, Sonnet) is not shown, but once it is used up the
+	// account refuses that model's runs although the windows above have room.
+	modelLimited := false
+	for _, w := range []*usageWindow{rep.SevenDayOpus, rep.SevenDaySonnet} {
+		if w != nil && w.Utilization != nil && *w.Utilization >= 100 {
+			modelLimited = true
+		}
+	}
+	return provider.LimitReading{Windows: out, ModelLimited: modelLimited}, nil
 }
 
 // credentialsLimit bounds the credentials file read from another environment.

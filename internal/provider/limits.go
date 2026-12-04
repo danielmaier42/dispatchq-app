@@ -46,6 +46,10 @@ type LimitReading struct {
 	// pool weighs its members with it, because 10% of a large plan is more work
 	// than 10% of a small one.
 	Capacity float64
+	// ModelLimited reports that a window of one model only (Claude's Opus or
+	// Sonnet week) is used up. Such a window is not shown, but the account
+	// refuses that model's runs while the windows above still have room.
+	ModelLimited bool
 }
 
 // ErrNoPlanLimits is what a LimitReader answers for an account that is not on a
@@ -87,6 +91,8 @@ type Limits struct {
 	// account's plan (see LimitReading).
 	Plan     string  `json:"plan,omitempty"`
 	Capacity float64 `json:"capacity,omitempty"`
+	// ModelLimited is the last successful read's LimitReading.ModelLimited.
+	ModelLimited bool `json:"model_limited,omitempty"`
 	// APIKey marks an account that spends a prepaid API credit balance rather
 	// than a plan's windows (ErrNoPlanLimits). Nothing can read that balance
 	// without spending it, so it is unknown until a run is refused for it.
@@ -98,9 +104,10 @@ type Limits struct {
 }
 
 // HasRoom reports whether the latest attempt read the allowance and found
-// every window short of used up: the account takes work now.
+// every window short of used up, one model's own week included: the account
+// takes work now.
 func (l Limits) HasRoom() bool {
-	if l.State != LimitsOK || len(l.Windows) == 0 {
+	if l.State != LimitsOK || len(l.Windows) == 0 || l.ModelLimited {
 		return false
 	}
 	for _, w := range l.Windows {
@@ -357,7 +364,7 @@ func (m *LimitMonitor) read(ctx context.Context, inst Instance, prev Limits) Lim
 	}
 	return Limits{
 		State: LimitsOK, Windows: reading.Windows, Plan: reading.Plan, Capacity: reading.Capacity,
-		UpdatedAt: now, CheckedAt: now,
+		ModelLimited: reading.ModelLimited, UpdatedAt: now, CheckedAt: now,
 	}
 }
 

@@ -172,3 +172,28 @@ func TestReadLimitsFailures(t *testing.T) {
 		})
 	}
 }
+
+// TestParseUsageNamesAUsedUpModelWeek: one model's own week is not shown as a
+// window, but a used-up one marks the reading, so it never counts as room.
+func TestParseUsageNamesAUsedUpModelWeek(t *testing.T) {
+	cases := map[string]bool{
+		usageBody: false,
+		`{"seven_day":{"utilization":40.0},"seven_day_opus":{"utilization":100.0}}`:   true,
+		`{"seven_day":{"utilization":40.0},"seven_day_sonnet":{"utilization":100.0}}`: true,
+		`{"seven_day":{"utilization":40.0},"seven_day_sonnet":{"utilization":99.0}}`:  false,
+	}
+	for body, want := range cases {
+		r, err := parseUsage([]byte(body))
+		if err != nil {
+			t.Fatalf("parseUsage(%s): %v", body, err)
+		}
+		if r.ModelLimited != want || len(r.Windows) == 0 {
+			t.Errorf("parseUsage(%s) = %+v, want ModelLimited %v", body, r, want)
+		}
+		for _, w := range r.Windows {
+			if w.ID != "five_hour" && w.ID != "week" {
+				t.Errorf("parseUsage(%s) shows window %q", body, w.ID)
+			}
+		}
+	}
+}

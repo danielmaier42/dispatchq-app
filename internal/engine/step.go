@@ -162,7 +162,10 @@ type stepRun struct {
 
 // stepRunFor works out what a run of t is told about its workflow, from the
 // state as it was before the start was recorded.
-func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []store.Run) stepRun {
+//
+// continuing says the run picks up a session waiting for a limit or cut off
+// by DispatchQ, which already holds what an earlier start was told.
+func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []store.Run, continuing bool) stepRun {
 	var out stepRun
 	if t.Recoverable {
 		s, _ := st.Step(t.ID)
@@ -173,9 +176,8 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 		if resolved == nil {
 			resolved = s.Incident
 		}
-		_, waiting := st.PendingResume(t.ID)
 		switch {
-		case waiting:
+		case continuing:
 			// The session it continues was already told; it picks up where
 			// the limit or the cut stopped it.
 		case resolved != nil:
@@ -201,6 +203,11 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 			out.prefix = fmt.Sprintf("DispatchQ: this is attempt %d of this task (at most %d failed attempts). The previous attempt failed: %s\n"+
 				"Work already done in an earlier attempt may exist; check before repeating it.\n",
 				out.attempt, t.Attempts(), oneLineText(s.LastError))
+		case s.CutOff:
+			out.continuation = "DispatchQ stopped the previous run of this task before it finished. " +
+				"Check what of the task above is already done, do not repeat it, and finish what is missing."
+			out.prefix = "DispatchQ: an earlier run of this task was stopped before it finished. " +
+				"Work it already did (files, commits, posted comments) may exist; check before repeating it.\n"
 		}
 	}
 	if t.OnIncident != "" {
@@ -292,6 +299,7 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named,
 		}
 		s.LastError = rec.Error
 		cutOff := interrupted && rec.NeedsInput == ""
+		s.CutOff = cutOff
 		if !cutOff {
 			// The run that was given the answer has ended.
 			s.ResumeNote, s.Resolved = "", nil
@@ -448,7 +456,7 @@ func (e *Engine) reconcileWorkflows(cfg store.Config) (store.Config, error) {
 		return cfg, nil
 	}
 	queued := map[string]bool{}
-	for _, t := range cfg.Tasks {
+	for _, t := range e.withConcluding(cfg.Tasks) {
 		queued[t.ID] = true
 	}
 
@@ -706,4 +714,22 @@ func (e *Engine) notifyUnclaimed(cfg store.Config, st *store.State) {
 		fmt.Fprintf(os.Stderr, "dispatchqd: task %q: incident %d not taken on by its handler in %s\n", tasks[i].ID, inc.Number, IncidentClaimTimeout)
 		e.notifyIncident(tasks[i], inc)
 	}
+}
+
+// withConcluding is the queue with every task whose run is being concluded
+// added back, for workflow checks that must not see it as gone before its
+// outcome is in history.
+func (e *Engine) withConcluding(tasks []task.Task) []task.Task {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.concluding) == 0 {
+		return tasks
+	}
+	out := slices.Clone(tasks)
+	for id, t := range e.concluding {
+		if !slices.ContainsFunc(out, func(q task.Task) bool { return q.ID == id }) {
+			out = append(out, t)
+		}
+	}
+	return out
 }

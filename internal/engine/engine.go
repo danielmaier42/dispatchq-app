@@ -217,11 +217,16 @@ type Engine struct {
 	// or logged out and record the failure at three in the morning.
 	providers *provider.Checker
 
-	mu        sync.Mutex
-	active    map[string]bool               // taskID -> currently running
-	cancels   map[string]context.CancelFunc // runID -> stops that run's process
-	canceled  map[string]bool               // runID -> user requested cancellation
-	takeovers map[string]chan store.Run     // runID -> waits for the record of a run taken over by hand
+	mu     sync.Mutex
+	active map[string]bool // taskID -> currently running
+	// concluding holds a task whose run is being concluded, from just before
+	// it may be retired until its outcome is in history: workflow checks
+	// still count it as queued, so a follow-up is not judged on a run whose
+	// result is not written yet.
+	concluding map[string]task.Task
+	cancels    map[string]context.CancelFunc // runID -> stops that run's process
+	canceled   map[string]bool               // runID -> user requested cancellation
+	takeovers  map[string]chan store.Run     // runID -> waits for the record of a run taken over by hand
 	// inflight is the start record of every run in flight, by run id. A
 	// quiet-history run has no history entry until it ends, so this is the
 	// only place it can be seen running.
@@ -283,6 +288,7 @@ func New(st *store.Store, gates *limit.Gates, r Runner, c clock.Clock, providers
 		providers:      providers,
 		backoff:        DefaultRateLimitBackoff,
 		active:         map[string]bool{},
+		concluding:     map[string]task.Task{},
 		cancels:        map[string]context.CancelFunc{},
 		canceled:       map[string]bool{},
 		takeovers:      map[string]chan store.Run{},
@@ -449,12 +455,16 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 
 	history := e.historyOnce()
-	for _, s := range starts {
+	for i, s := range starts {
 		sessionID, resume, dropped := e.sessionFor(s.task, st, s.resolved.Instance.ID)
 		notes := runNotes(s.resolved, dropped)
-		step := stepRunFor(s.task, st, cfg.Tasks, history)
+		step := stepRunFor(s.task, st, cfg.Tasks, history, resume.continuesSession())
 		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, step, sessionID, resume, notes, now); err != nil {
-			e.undoStepStart(s.task, st)
+			// This start and the ones after it never happen; what the state
+			// update above wrote for them is taken back.
+			for _, rest := range starts[i:] {
+				e.undoStepStart(rest.task, st)
+			}
 			return err
 		}
 	}
@@ -762,8 +772,9 @@ func (e *Engine) dependencyState(cfg store.Config) (dependencyState, error) {
 		return nil, fmt.Errorf("read history for dependencies: %w", err)
 	}
 	out := make(dependencyState, len(waiting))
+	tasks := e.withConcluding(cfg.Tasks)
 	for _, t := range waiting {
-		out[t.ID] = workflow.Resolve(t, cfg.Tasks, runs)
+		out[t.ID] = workflow.Resolve(t, tasks, runs)
 	}
 	return out, nil
 }
@@ -1324,6 +1335,10 @@ func writeNote(log io.Writer, message string) {
 // resumeMode is how a run starts its session.
 type resumeMode int
 
+// continuesSession reports whether the run picks up a session that was waiting
+// for a limit or cut off by DispatchQ.
+func (m resumeMode) continuesSession() bool { return m == resumeSession || m == continueInterrupted }
+
 const (
 	// startFresh starts a new session.
 	startFresh resumeMode = iota
@@ -1367,7 +1382,7 @@ func (e *Engine) sessionFor(t task.Task, st *store.State, providerID string) (se
 	}
 	pending, ok := st.PendingResume(t.ID)
 	if !ok && t.Recoverable {
-		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil || s.Incident != nil) {
+		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil || s.Incident != nil || s.CutOff) {
 			if s.ProviderID == "" || s.ProviderID == providerID {
 				return s.SessionID, continueStep, ""
 			}
@@ -1505,6 +1520,15 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 	if !how.keepSchedule {
 		e.applyInputRequest(t, &rec)
 	}
+
+	e.mu.Lock()
+	e.concluding[t.ID] = t
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.concluding, t.ID)
+		e.mu.Unlock()
+	}()
 
 	// Targeted state update: touch only this task's keys so a concurrent API
 	// read-status change is preserved.
@@ -1976,7 +2000,7 @@ func (e *Engine) RunTaskNow(ctx context.Context, taskID string) error {
 		e.mu.Unlock()
 		return fmt.Errorf("record run start: %w", err)
 	}
-	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce())
+	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce(), resume.continuesSession())
 	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], step, sessionID, resume, notes, now)
 	e.mu.Unlock()
 	if startErr != nil {

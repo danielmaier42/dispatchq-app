@@ -591,7 +591,7 @@ func TestCutOffStepIsNotAFailure(t *testing.T) {
 		t.Fatal("the cut-off step left the queue")
 	}
 	s := stepOf(t, st, "assign")
-	if s.Failures != 0 || s.Incident != nil || s.RetryAt != nil || s.ResumeNote != "bob" || s.Resolved == nil {
+	if s.Failures != 0 || s.Incident != nil || s.RetryAt != nil || s.ResumeNote != "bob" || s.Resolved == nil || !s.CutOff {
 		t.Fatalf("step = %+v, want no failure, no incident, due now, the answer kept", s)
 	}
 	if rec.Incident != 0 || rec.RetryAt != nil {
@@ -720,5 +720,61 @@ func TestRunNowResolvesTheOpenIncident(t *testing.T) {
 	}
 	if q := queuedIDs(t, st); len(q) != 0 {
 		t.Fatalf("queue = %v, want the step retired after its success", q)
+	}
+}
+
+// A step cut off without its session is told on its next run that work may
+// already be done; a step whose waiting session moved to another provider
+// starts fresh and is told what it was told before.
+func TestFreshStartsAreToldWhatCameBefore(t *testing.T) {
+	step := assignStep(3)
+	none := func() []store.Run { return nil }
+	st := &store.State{}
+	st.SetStep("assign", store.StepState{Attempt: 1, CutOff: true})
+	if got := stepRunFor(step, st, nil, none, false); !strings.Contains(got.prefix, "stopped before it finished") {
+		t.Fatalf("prefix = %q, want the cut-off mentioned", got.prefix)
+	}
+
+	st = &store.State{}
+	st.SetStep("assign", store.StepState{Attempt: 2, Incidents: 1, ResumeNote: "bob",
+		Resolved: &store.Incident{Number: 1, Kind: store.IncidentNeedsInput, Reason: "who?"}})
+	if got := stepRunFor(step, st, nil, none, true); got.prefix != "" || got.continuation != "" {
+		t.Fatalf("run = %+v, want nothing added to a session that continues", got)
+	}
+	got := stepRunFor(step, st, nil, none, false)
+	if !strings.Contains(got.prefix, "bob") || !hasEnv(executor.Request{Env: got.env}, EnvResumeNote+"=bob") {
+		t.Fatalf("run = %+v, want a fresh session given the answer", got)
+	}
+}
+
+// While a step's run is being concluded it counts as queued, so its
+// follow-up is not dropped on a run whose outcome is not written yet.
+func TestConcludingStepKeepsItsFollowUp(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	e, st := newTestEngine(t, &stub{}, fc)
+	step := assignStep(1)
+	step.QuietHistory = true
+	saveTasks(t, st, reviewAfter("assign"))
+	e.mu.Lock()
+	e.concluding["assign"] = step
+	e.mu.Unlock()
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = e.reconcileWorkflows(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Tasks) != 1 {
+		t.Fatalf("queue = %+v, want the review kept while its step concludes", cfg.Tasks)
+	}
+	e.mu.Lock()
+	delete(e.concluding, "assign")
+	e.mu.Unlock()
+	if cfg, err = e.reconcileWorkflows(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Tasks) != 0 {
+		t.Fatalf("queue = %+v, want the review dropped once the step is gone without a success", cfg.Tasks)
 	}
 }

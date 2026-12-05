@@ -67,6 +67,9 @@ type StepState struct {
 	RetryAt *time.Time `json:"retry_at,omitempty"`
 	// LastError is why the last run failed, for the retry's prompt.
 	LastError string `json:"last_error,omitempty"`
+	// CutOff is set when DispatchQ cut the last run off without continuing
+	// its session, so the next run is told that work may already be done.
+	CutOff bool `json:"cut_off,omitempty"`
 	// Incident is the open incident, nil when there is none.
 	Incident *Incident `json:"incident,omitempty"`
 	// Incidents counts the incidents the step has opened, open or not.

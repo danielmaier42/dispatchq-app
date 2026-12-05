@@ -43,6 +43,9 @@ type Incident struct {
 	DiagnosisStatus RunStatus `json:"diagnosis_status,omitempty"`
 	// DiagnosisError is what went wrong when it did not succeed.
 	DiagnosisError string `json:"diagnosis_error,omitempty"`
+	// WorkflowID is the workflow of the run that opened the incident, which
+	// the handler's run joins.
+	WorkflowID string `json:"workflow_id,omitempty"`
 	// Notified is set once the operator has been told about the incident
 	// directly: when the step has no handler, or its handler did not take the
 	// incident on in time.
@@ -84,6 +87,9 @@ type StepState struct {
 	// so work done in an earlier attempt is not done again.
 	SessionID  string `json:"session_id,omitempty"`
 	ProviderID string `json:"provider_id,omitempty"`
+	// WorkflowID is the workflow the step's attempts belong to, so a later
+	// attempt joins it without depending on history being written yet.
+	WorkflowID string `json:"workflow_id,omitempty"`
 }
 
 // InputRequest is a question a run asked through `dispatchq needs-input`. It

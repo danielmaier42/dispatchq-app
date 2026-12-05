@@ -824,3 +824,38 @@ func TestStepChainSharesOneWorkflow(t *testing.T) {
 		}
 	}
 }
+
+// A run joins its step's workflow from the step's own bookkeeping, so it does
+// not depend on history: a quiet step's failed run may not be written yet when
+// the next tick starts the retry or the handler. A handler that continues
+// after its incident was resumed stays where its interrupted run was.
+func TestStepWorkflowComesFromTheBookkeeping(t *testing.T) {
+	step, handler := assignStep(3), diagnosisOf("assign")
+	history := []store.Run{{RunID: "run-7", TaskID: "diagnose", WorkflowID: "run-1", Status: store.StatusRateLimited}}
+	cases := []struct {
+		name       string
+		task       task.Task
+		state      store.StepState
+		runs       []store.Run
+		continuing bool
+		want       string
+	}{
+		{name: "a retry before history has its attempt", task: step,
+			state: store.StepState{Attempt: 1, Failures: 1, WorkflowID: "run-1"}, want: "run-1"},
+		{name: "a handler before history has the incident's run", task: handler,
+			state: store.StepState{Attempt: 2, WorkflowID: "run-1", Incident: &store.Incident{Number: 1, RunID: "run-2", WorkflowID: "run-1"}}, want: "run-1"},
+		{name: "a handler continuing after the incident was resumed", task: handler,
+			state: store.StepState{Attempt: 2, WorkflowID: "run-1"}, runs: history, continuing: true, want: "run-1"},
+		{name: "a first attempt starts its own", task: step, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &store.State{}
+			st.SetStep("assign", tc.state)
+			got := stepRunFor(tc.task, st, []task.Task{step, handler}, func() []store.Run { return tc.runs }, tc.continuing)
+			if got.workflowID != tc.want {
+				t.Fatalf("workflow = %q, want %q", got.workflowID, tc.want)
+			}
+		})
+	}
+}

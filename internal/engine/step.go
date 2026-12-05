@@ -174,9 +174,10 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 	if t.Recoverable {
 		s, _ := st.Step(t.ID)
 		out.attempt = s.Attempt + 1
-		if s.Attempt > 0 {
-			// Bookkeeping is cleared when the step succeeds or is canceled, so
-			// an earlier attempt here is one of this episode.
+		// Bookkeeping is cleared when the step succeeds or is canceled, so an
+		// earlier attempt here is one of this episode.
+		out.workflowID = s.WorkflowID
+		if out.workflowID == "" && s.Attempt > 0 {
 			out.workflowID = latestOf(runs(), t.ID).WorkflowID
 		}
 		out.env = append(out.env, EnvAttempt+"="+strconv.Itoa(out.attempt))
@@ -226,9 +227,13 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 		s, _ := st.Step(t.OnIncident)
 		if s.Incident != nil {
 			run := incidentRun(runs(), s.Incident.RunID)
-			out.workflowID = run.WorkflowID
+			out.workflowID = nonEmpty(s.Incident.WorkflowID, run.WorkflowID)
 			out.prefix = incidentContext(t.OnIncident, stepName(t.OnIncident, tasks), *s.Incident, run)
 			out.env = append(out.env, EnvStepID+"="+t.OnIncident, EnvIncident+"="+s.Incident.Reason)
+		} else if continuing {
+			// A handler continuing after its incident was resumed stays in the
+			// workflow its interrupted run joined.
+			out.workflowID = latestOf(runs(), t.ID).WorkflowID
 		}
 	}
 	return out
@@ -312,6 +317,7 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named,
 			s.SessionID, s.ProviderID = rec.SessionID, providerID
 		}
 		s.LastError = rec.Error
+		s.WorkflowID = rec.WorkflowID
 		cutOff := interrupted && rec.NeedsInput == ""
 		s.CutOff = cutOff
 		if !cutOff {
@@ -326,7 +332,7 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named,
 			s.Incident = &store.Incident{
 				Number: s.Incidents, Kind: kind, Reason: reason,
 				RunID: rec.RunID, OpenedAt: now, Failures: s.Failures,
-				Notified: !handled,
+				WorkflowID: rec.WorkflowID, Notified: !handled,
 			}
 			opened = s.Incident
 		}

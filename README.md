@@ -1656,7 +1656,10 @@ In the app, a job that is waiting says so in the Queue (*waiting for 2 jobs*,
 with the names on hover), and the Log groups the runs of one workflow into a
 single **Workflow** block instead of scattering them among unrelated runs. A job
 queued by a run joins that run's workflow, which is also what groups an ordinary
-self-queued chain.
+self-queued chain. A recoverable step's chain is grouped even when you queued it
+yourself: every attempt of the step, the diagnosis of an incident
+(`--on-incident`) and the job its success released (`--after-success`) join the
+workflow of the step's first attempt.
 
 ## Workflows that recover
 

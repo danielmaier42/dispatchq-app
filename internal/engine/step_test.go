@@ -778,3 +778,49 @@ func TestConcludingStepKeepsItsFollowUp(t *testing.T) {
 		t.Fatalf("queue = %+v, want the review dropped once the step is gone without a success", cfg.Tasks)
 	}
 }
+
+// A chain queued from the terminal belongs to no workflow, yet the Log shows
+// it as one: every attempt of the step, the diagnosis of its incident, and
+// the job its success released join the workflow of the step's first run.
+func TestStepChainSharesOneWorkflow(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	failing := true
+	r := &stub{result: func(req executor.Request, _ int) provider.Result {
+		if req.Task.ID == "assign" && failing {
+			return provider.Result{Status: store.StatusFailed, SessionID: req.SessionID, SessionConfirmed: true, Message: "board API returned 500"}
+		}
+		return provider.Result{Status: store.StatusSuccess, SessionID: req.SessionID}
+	}}
+	e, st := newTestEngine(t, r, fc)
+	saveTasks(t, st, assignStep(2), reviewAfter("assign"), diagnosisOf("assign"))
+
+	pass(t, e) // attempt 1 fails
+	fc.Advance(StepRetryBase)
+	pass(t, e) // attempt 2 fails: incident
+	pass(t, e) // the diagnosis
+	if err := st.UpdateState(func(cur *store.State) error {
+		s, _ := cur.Step("assign")
+		s.Resolved, s.Incident, s.ResumeNote, s.Failures = s.Incident, nil, "retry now", 0
+		cur.SetStep("assign", s)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failing = false
+	pass(t, e) // attempt 3 succeeds
+	pass(t, e) // the review
+	if got := idsOf(r.requests()); !slices.Equal(got, []string{"assign", "assign", "diagnose", "assign", "review"}) {
+		t.Fatalf("runs = %v, want the whole chain", got)
+	}
+
+	runs, err := st.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := runs[0].RunID
+	for _, run := range runs {
+		if run.WorkflowID != first {
+			t.Errorf("%s run %s is in workflow %q, want the step's first run %q", run.TaskID, run.RunID, run.WorkflowID, first)
+		}
+	}
+}

@@ -990,10 +990,13 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 	if sourceErr == nil {
 		snapshot.Prompt = source
 	}
-	// A run that belongs to no workflow yet starts one under its own id, so a
-	// job it queues has something to inherit and the two read as one piece of
-	// work afterwards.
+	// A run that belongs to no workflow yet joins its step's (see stepRun) or
+	// starts one under its own id, so a job it queues has something to inherit
+	// and the two read as one piece of work afterwards.
 	workflowID := t.WorkflowID
+	if workflowID == "" {
+		workflowID = step.workflowID
+	}
 	if workflowID == "" {
 		workflowID = runID
 	}

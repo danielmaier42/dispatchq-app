@@ -158,6 +158,10 @@ type stepRun struct {
 	continuation string
 	env          []string
 	attempt      int
+	// workflowID is the workflow the run joins when its task belongs to none:
+	// a later attempt joins the step's earlier ones, and a job released by a
+	// step joins the step, so the Log shows the chain as one piece of work.
+	workflowID string
 }
 
 // stepRunFor works out what a run of t is told about its workflow, from the
@@ -170,6 +174,11 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 	if t.Recoverable {
 		s, _ := st.Step(t.ID)
 		out.attempt = s.Attempt + 1
+		if s.Attempt > 0 {
+			// Bookkeeping is cleared when the step succeeds or is canceled, so
+			// an earlier attempt here is one of this episode.
+			out.workflowID = latestOf(runs(), t.ID).WorkflowID
+		}
 		out.env = append(out.env, EnvAttempt+"="+strconv.Itoa(out.attempt))
 		// A run started by hand while an incident is open resolves it.
 		resolved := s.Resolved
@@ -210,10 +219,15 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 				"Work it already did (files, commits, posted comments) may exist; check before repeating it.\n"
 		}
 	}
+	if t.AfterSuccess != "" {
+		out.workflowID = latestOf(runs(), t.AfterSuccess).WorkflowID
+	}
 	if t.OnIncident != "" {
 		s, _ := st.Step(t.OnIncident)
 		if s.Incident != nil {
-			out.prefix = incidentContext(t.OnIncident, stepName(t.OnIncident, tasks), *s.Incident, incidentRun(runs(), s.Incident.RunID))
+			run := incidentRun(runs(), s.Incident.RunID)
+			out.workflowID = run.WorkflowID
+			out.prefix = incidentContext(t.OnIncident, stepName(t.OnIncident, tasks), *s.Incident, run)
 			out.env = append(out.env, EnvStepID+"="+t.OnIncident, EnvIncident+"="+s.Incident.Reason)
 		}
 	}

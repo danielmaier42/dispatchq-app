@@ -309,6 +309,12 @@ func (s *server) listTasks(w http.ResponseWriter, r *http.Request) {
 		if h, ok := holds[t.ID]; ok && !active[t.ID] {
 			v.Hold = &h
 		}
+		// A workflow step waiting on a retry or an incident, and a handler
+		// waiting for one, are not due, so the scheduler files no hold for
+		// them; the queue still has to say why they do not start.
+		if h, state, ok := stepHold(t, st, cfg.Tasks); ok && !active[t.ID] {
+			v.Hold, v.StepState = &h, state
+		}
 		// A script job runs on no provider, so a provider that cannot run is
 		// not what is holding it up — nothing is.
 		if !t.IsScript() {
@@ -375,6 +381,9 @@ type taskView struct {
 	// scheduler's own verdict, so it covers what the markers above cannot see:
 	// a pause, a task that runs alone, an exhausted allowance.
 	Hold *schedule.Hold `json:"hold,omitempty"`
+	// StepState names what a workflow job waits on, when Hold is about that:
+	// needs_input, failed, diagnosis_failed, retrying, handler or canceling.
+	StepState string `json:"step_state,omitempty"`
 }
 
 // waitingFor names, per task, the jobs it is still waiting for. Only tasks that
@@ -382,7 +391,7 @@ type taskView struct {
 func (s *server) waitingFor(cfg store.Config) map[string][]string {
 	var dependent []task.Task
 	for _, t := range cfg.Tasks {
-		if len(t.DependsOn) > 0 {
+		if workflow.Waits(t) {
 			dependent = append(dependent, t)
 		}
 	}
@@ -632,6 +641,11 @@ func (s *server) updateTask(w http.ResponseWriter, r *http.Request) {
 			t.Group = prev.Group
 		}
 		t.OriginID, t.OriginName = prev.OriginID, prev.OriginName
+		// The workflow a job was queued into is fixed like its dependencies:
+		// the task form does not show it, and saving the form must not take
+		// the job out of it.
+		t.Recoverable, t.MaxAttempts = prev.Recoverable, prev.MaxAttempts
+		t.AfterSuccess, t.OnIncident = prev.AfterSuccess, prev.OnIncident
 	}
 	t.SourceFile = strings.TrimSpace(t.SourceFile)
 	if t.Permissions == "" {

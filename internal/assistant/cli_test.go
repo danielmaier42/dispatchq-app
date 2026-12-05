@@ -57,6 +57,9 @@ var taskFlagFields = map[string]string{
 	"source-file": "",         // the assistant drafts text; pointing a job at a file is the form's or the CLI's
 	"in":          "fixed_at", // counted from now
 	"json":        "",         // output format only
+	// A workflow is wired by the caller that queues its jobs and owns their
+	// checkpoints; the assistant drafts standalone jobs.
+	"recoverable": "", "max-attempts": "", "after-success": "", "on-incident": "",
 }
 
 func draftFields() map[string]bool {

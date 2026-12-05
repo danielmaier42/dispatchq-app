@@ -12,6 +12,17 @@ import type {QueueContext} from './use-queue-context'
 // The rest describe how it runs and sit with the schedule.
 export const STATUS_CHIPS = new Set(['ran', 'blocked', 'rescheduled', 'hold', 'deps'])
 
+// A workflow job held on an incident, a retry or its workflow's cancellation
+// gets a chip that names that, rather than the generic wait.
+const STEP_CHIPS: Record<NonNullable<QueueTask['step_state']>, {label: string; tone: BadgeTone}> = {
+  needs_input: {label: 'Needs input', tone: 'danger'},
+  failed: {label: 'Failed', tone: 'danger'},
+  diagnosis_failed: {label: 'Diagnosis failed', tone: 'danger'},
+  retrying: {label: 'Retrying', tone: 'warning'},
+  handler: {label: 'On incident', tone: 'neutral'},
+  canceling: {label: 'Canceling', tone: 'neutral'},
+}
+
 export interface Chip {
   key: string
   label: ReactNode
@@ -52,7 +63,10 @@ export function taskChips(t: QueueTask, ctx: QueueContext): Chip[] {
     })
   // The scheduler's own verdict on why a due task did not start, so a task that
   // sits in the queue says what it waits for, and since when.
-  if (t.hold && !t.blocked_reason) {
+  const step = t.hold && t.step_state ? STEP_CHIPS[t.step_state] : undefined
+  if (t.hold && step) {
+    out.push({key: 'hold', label: step.label, tone: step.tone, tip: t.hold.reason})
+  } else if (t.hold && !t.blocked_reason) {
     const waited = waitedFor(t.hold.since)
     out.push({
       key: 'hold',
@@ -73,7 +87,9 @@ export function taskChips(t: QueueTask, ctx: QueueContext): Chip[] {
       key: 'deps',
       label: `Waiting for ${deps.length} job${deps.length > 1 ? 's' : ''}`,
       tone: 'neutral',
-      tip: `Starts by itself once these jobs have finished: ${deps.join(', ')}. It runs even if one of them fails.`,
+      tip: t.after_success
+        ? `Starts by itself once ${deps.join(', ')} has succeeded. It is dropped if that job is canceled or gives up.`
+        : `Starts by itself once these jobs have finished: ${deps.join(', ')}. It runs even if one of them fails.`,
     })
   if (t.kind === 'script')
     out.push({

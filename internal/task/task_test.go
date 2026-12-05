@@ -331,3 +331,35 @@ func TestReadSource(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowSettingsValidate(t *testing.T) {
+	base := Task{ID: "a", Prompt: "p", WorkingDir: "/r", Trigger: TriggerASAP, Permissions: PermissionsDefault}
+	for _, c := range []struct {
+		name string
+		edit func(*Task)
+		ok   bool
+	}{
+		{"recoverable", func(t *Task) { t.Recoverable = true }, true},
+		{"recoverable with attempts", func(t *Task) { t.Recoverable, t.MaxAttempts = true, 3 }, true},
+		{"attempts without recoverable", func(t *Task) { t.MaxAttempts = 3 }, false},
+		{"too many attempts", func(t *Task) { t.Recoverable, t.MaxAttempts = true, MaxAttemptsLimit+1 }, false},
+		{"negative attempts", func(t *Task) { t.Recoverable, t.MaxAttempts = true, -1 }, false},
+		{"recurring step", func(t *Task) { t.Recoverable, t.Trigger, t.Cron = true, TriggerCron, "0 3 * * *" }, false},
+		{"after success", func(t *Task) { t.AfterSuccess = "b" }, true},
+		{"after its own success", func(t *Task) { t.AfterSuccess = "a" }, false},
+		{"after a bad id", func(t *Task) { t.AfterSuccess = "b/c" }, false},
+		{"handler", func(t *Task) { t.OnIncident = "b" }, true},
+		{"recoverable handler", func(t *Task) { t.OnIncident, t.Recoverable = "b", true }, false},
+		{"after success and handler", func(t *Task) { t.OnIncident, t.AfterSuccess = "b", "c" }, false},
+		{"recoverable after success", func(t *Task) { t.AfterSuccess, t.Recoverable = "b", true }, true},
+	} {
+		tk := base
+		c.edit(&tk)
+		if err := tk.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+	if (Task{}).Attempts() != 1 || (Task{MaxAttempts: 4}).Attempts() != 4 {
+		t.Error("Attempts() does not default to one")
+	}
+}

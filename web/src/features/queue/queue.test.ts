@@ -3,7 +3,7 @@ import type {QueueTask, RunStatus} from '@/lib/types'
 import {buildBlocks, moveGroup, placeTask, sameOrder, waitedFor} from './queue-model'
 import {matchesWords} from '@/lib/search'
 import {lastOutcome} from './outcome'
-import {searchTexts} from './TaskChips'
+import {searchTexts, taskChips} from './TaskChips'
 import type {QueueContext} from './use-queue-context'
 import {describeCron, nextRunText} from './schedule'
 
@@ -160,5 +160,43 @@ describe('searchTexts', () => {
     for (const q of ['nightly', 'ops', 'opus', 'every day at 03', 'parallel', 'paused'])
       expect(matchesWords(q, ...texts), q).toBe(true)
     expect(matchesWords('script', ...texts)).toBe(false)
+  })
+})
+
+describe('taskChips for workflow steps', () => {
+  const ctx: QueueContext = {
+    runsOn: () => '',
+    liveRun: () => undefined,
+    lastRun: () => undefined,
+    limitedUntil: undefined,
+  }
+  const since = new Date().toISOString()
+
+  it('names an incident instead of the generic wait', () => {
+    const t = {
+      ...task('assign'),
+      recoverable: true,
+      hold: {reason: 'Needs input: no reviewer. Resume with dispatchq step resume assign.', since},
+      step_state: 'needs_input',
+    } as QueueTask
+    const hold = taskChips(t, ctx).find((c) => c.key === 'hold')
+    expect(hold?.label).toBe('Needs input')
+    expect(hold?.tone).toBe('danger')
+    expect(hold?.tip).toContain('dispatchq step resume assign')
+  })
+
+  it('shows a failed diagnosis as its own chip', () => {
+    const t = {...task('assign'), hold: {reason: 'x', since}, step_state: 'diagnosis_failed'} as QueueTask
+    expect(taskChips(t, ctx).find((c) => c.key === 'hold')?.label).toBe('Diagnosis failed')
+  })
+
+  it('keeps the plain wait for other holds', () => {
+    const t = {...task('a'), hold: {reason: 'Provider busy.', since}} as QueueTask
+    expect(String(taskChips(t, ctx).find((c) => c.key === 'hold')?.label)).toMatch(/^Waiting/)
+  })
+
+  it('says a job after success is dropped when its step gives up', () => {
+    const t = {...task('review'), after_success: 'assign', waiting_for: ['Assign']} as QueueTask
+    expect(taskChips(t, ctx).find((c) => c.key === 'deps')?.tip).toContain('has succeeded')
   })
 })

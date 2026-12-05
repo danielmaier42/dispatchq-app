@@ -37,6 +37,12 @@ type Dependency struct {
 	// nothing is ever going to change about it, and a join that waited for it
 	// would wait for good.
 	Missing bool
+	// Success marks the job a task runs after the success of (AfterSuccess).
+	// Only a successful run that took it out of the queue makes it done.
+	Success bool
+	// Gone reports such a job that left the queue without succeeding: it was
+	// canceled or deleted, so nothing will ever release the task waiting on it.
+	Gone bool
 }
 
 // Status describes a dependency in one word, for display and for the context
@@ -45,6 +51,13 @@ func (d Dependency) Status() string {
 	switch {
 	case d.Missing:
 		return "no result recorded"
+	case d.Gone:
+		return "left the queue without succeeding"
+	case d.Success && !d.Done:
+		if d.Run.RunID == "" {
+			return "not started yet"
+		}
+		return "has not succeeded yet"
 	case d.Run.Status == store.StatusRateLimited:
 		return "waiting to resume after a rate limit"
 	case !d.Done:
@@ -80,6 +93,11 @@ func Resolve(t task.Task, tasks []task.Task, runs []store.Run) []Dependency {
 		case ranAtAll:
 			d.Run, d.Name = run, run.TaskName
 			d.Done = run.Status.Terminal() || run.Status == store.StatusRateLimited
+			// A recoverable step still in the queue is retrying or waiting on an
+			// incident: a failed attempt is not its outcome.
+			if stillQueued && queuedTask.Recoverable {
+				d.Done = false
+			}
 			if d.Name == "" {
 				d.Name = id
 			}
@@ -95,7 +113,55 @@ func Resolve(t task.Task, tasks []task.Task, runs []store.Run) []Dependency {
 		}
 		out = append(out, d)
 	}
+	if t.AfterSuccess != "" {
+		out = append(out, successOf(t.AfterSuccess, queued, latest))
+	}
 	return out
+}
+
+// successOf resolves the job a task runs after the success of. It is done once
+// its latest run succeeded and it has left the queue: a recoverable step that
+// is still queued is retrying or waiting on an incident, whatever an earlier
+// run said.
+func successOf(id string, queued map[string]task.Task, latest map[string]store.Run) Dependency {
+	d := Dependency{JobID: id, Name: id, Success: true}
+	run, ranAtAll := latest[id]
+	q, stillQueued := queued[id]
+	if ranAtAll {
+		d.Run = run
+		if run.TaskName != "" {
+			d.Name = run.TaskName
+		}
+	}
+	if stillQueued {
+		d.Name = q.Name
+		return d
+	}
+	if ranAtAll && run.Status == store.StatusSuccess {
+		d.Done = true
+		return d
+	}
+	// A step that has just succeeded leaves the queue a moment before its run
+	// is recorded as finished: until then it is not gone.
+	if ranAtAll && !run.Status.Terminal() {
+		return d
+	}
+	d.Gone = true
+	return d
+}
+
+// Waits reports whether t waits on other jobs at all, in either way.
+func Waits(t task.Task) bool { return len(t.DependsOn) > 0 || t.AfterSuccess != "" }
+
+// Abandoned reports whether a task waits for a job that left the queue
+// without succeeding, so that it will never run.
+func Abandoned(deps []Dependency) bool {
+	for _, d := range deps {
+		if d.Gone {
+			return true
+		}
+	}
+	return false
 }
 
 // Ready reports whether every dependency has finished, and names the ones that

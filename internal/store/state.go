@@ -78,6 +78,16 @@ type State struct {
 	// crash). This is what lets the next daemon find it again and take it back
 	// instead of writing it off and starting the task a second time.
 	LiveRuns map[string]LiveRun `json:"live_runs,omitempty"`
+	// Steps maps a recoverable task id to its workflow-step bookkeeping: the
+	// attempts it has made, a retry it waits for, an incident it waits on.
+	Steps map[string]StepState `json:"steps,omitempty"`
+	// InputRequests maps a task id to the question its run asked through
+	// `dispatchq needs-input`, until that run has ended.
+	InputRequests map[string]InputRequest `json:"input_requests,omitempty"`
+	// StepCancels maps a task id to when the operator canceled it as a
+	// workflow step, until the daemon has taken it and the jobs waiting on it
+	// out of the queue.
+	StepCancels map[string]time.Time `json:"step_cancels,omitempty"`
 }
 
 // LiveRun identifies the process of a run in flight.
@@ -399,6 +409,8 @@ func (s *State) ForgetTask(taskID string) {
 	delete(s.LastRunAt, taskID)
 	delete(s.CompletedOnce, taskID)
 	delete(s.PendingResumes, taskID)
+	delete(s.Steps, taskID)
+	delete(s.InputRequests, taskID)
 }
 
 // DismissUpdate records that the user dismissed the update prompt for a version.

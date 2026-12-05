@@ -67,7 +67,17 @@ func (e *Engine) notifyOutcome(t task.Task, rec store.Run, resultText string) {
 	if rec.Status != store.StatusCanceled {
 		e.endPause(rec.Provider.ID, rec.StartedAt)
 	}
+	// A workflow step that will be tried again, or that has opened an
+	// incident, is not a failure to push: the retry is the queue working, and
+	// the incident is handed over by its handler or announced on its own.
+	if rec.RetryAt != nil || rec.Incident > 0 {
+		return
+	}
 	msg := truncateRunes(strings.TrimSpace(resultText), 300)
+	if t.OnIncident != "" && (rec.Status == store.StatusFailed || rec.Status == store.StatusAuthError) {
+		e.notifyFailure(e.diagnosisFailure(t, rec), at)
+		return
+	}
 	switch rec.Status {
 	case store.StatusSuccess:
 		e.notifySuccess(t, rec, msg, at)

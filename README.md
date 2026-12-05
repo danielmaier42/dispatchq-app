@@ -1689,7 +1689,8 @@ one-shot job a step that is not given up on:
   `DISPATCHQ_ATTEMPT`.
 - A rate-limit pause is not a failure: the session waits and continues as
   always, and no attempt is used up. Nor is a run DispatchQ itself cut off
-  (a restart), which continues its session once.
+  (a restart): it continues its session once, or else simply runs again,
+  keeping the answer it was resumed with.
 - After the last attempt, after a login problem, or as soon as a run calls
   `dispatchq needs-input --question "…"`, the step opens an **incident**. It
   stays in the queue and does not run again until it is resumed or canceled.
@@ -1705,7 +1706,9 @@ incident: neither a restart nor the queue coming round again starts it a
 second time, and a step has at most one such job. Between incidents it waits
 in the queue. If the diagnosis fails, you get a notification that says so and
 what is still open, and the queue marks the step **Diagnosis failed**. A step
-without a diagnosis job notifies about the incident itself.
+without a diagnosis job notifies about the incident itself, and so does one
+whose diagnosis has not started 15 minutes after the incident opened (its
+provider logged out or limited, say).
 
 In the queue a step shows its state as a chip in place of the plain wait:
 **Needs input** or **Failed** while an incident is open, **Retrying** between
@@ -1721,13 +1724,15 @@ dispatchq step resume q-…-a1b2c3 --note "Bob reviews it"
 The incident closes, the step's attempts start over, and its next run
 continues the same session with the note as the answer (a script gets it in
 `DISPATCHQ_RESUME_NOTE`). `--note` is optional when the cause was fixed
-somewhere else. Everything is kept in `state.json`, so attempts, incidents and
+somewhere else; **Run now** on the step does the same without a note. Everything is kept in `state.json`, so attempts, incidents and
 the session survive a restart of the daemon or the Computer.
 
 **The work.** A job queued with `--after-success STEP` runs once the step has
 a successful run and has left the queue, exactly once. A failure does not
 release it, unlike `--depends-on`. `--include-results` hands it what the step
-answered. The two can be combined with `--depends-on`.
+answered. The two can be combined with `--depends-on`. A plain `--depends-on`
+on a step waits for the step's outcome, not for one failed attempt: it is
+released once the step has left the queue, whatever became of it.
 
 **Canceling.** `dispatchq step cancel STEP` takes the step out of the queue
 together with every job waiting on it, however far down the chain, and stops

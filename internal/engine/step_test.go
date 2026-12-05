@@ -465,10 +465,10 @@ func TestDeletedStepDropsItsBranchesButReleasesAJoin(t *testing.T) {
 
 	pass(t, e)
 	pass(t, e)
-	// The step waits on its incident; the plain join was released by the
-	// failed run, as --depends-on always was.
-	if got := idsOf(r.requests()); !slices.Equal(got, []string{"assign", "join"}) {
-		t.Fatalf("runs = %v, want the failed step, then the join", got)
+	// The step waits on its incident. Its failed attempt is not its outcome, so
+	// the plain join waits too.
+	if got := idsOf(r.requests()); !slices.Equal(got, []string{"assign"}) {
+		t.Fatalf("runs = %v, want only the failed step", got)
 	}
 	if err := st.UpdateConfig(func(c *store.Config) error {
 		c.Tasks = slices.DeleteFunc(c.Tasks, func(q task.Task) bool { return q.ID == "assign" })
@@ -477,11 +477,14 @@ func TestDeletedStepDropsItsBranchesButReleasesAJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass(t, e)
+	pass(t, e)
+	// Once the step has left the queue, the join runs, as --depends-on always
+	// does after a failure, and the review is dropped.
+	if got := idsOf(r.requests()); !slices.Equal(got, []string{"assign", "join"}) {
+		t.Fatalf("runs = %v, want the failed step, then the join", got)
+	}
 	if q := queuedIDs(t, st); len(q) != 0 {
 		t.Fatalf("queue = %v, want the review dropped with its step", q)
-	}
-	if got := len(r.requests()); got != 2 {
-		t.Fatalf("%d runs, want the review never started", got)
 	}
 }
 
@@ -565,5 +568,157 @@ func TestCancelStepWaitingForTheLimit(t *testing.T) {
 	}
 	if s, _ := st.LoadState(); len(s.StepCancels) != 0 || len(s.Steps) != 0 || len(s.PendingResumes) != 0 {
 		t.Fatalf("state keeps cancels %v, steps %v, resumes %v", s.StepCancels, s.Steps, s.PendingResumes)
+	}
+}
+
+// A step DispatchQ cut off (a restart it could not continue) has not failed:
+// it runs again straight away, keeps the answer it was resumed with, and no
+// incident opens.
+func TestCutOffStepIsNotAFailure(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	e, st := newTestEngine(t, &stub{}, fc)
+	step := assignStep(1)
+	saveTasks(t, st, step, diagnosisOf("assign"))
+	resolved := &store.Incident{Number: 1, Kind: store.IncidentNeedsInput, Reason: "who reviews?"}
+	if err := st.UpdateState(func(cur *store.State) error {
+		cur.SetStep("assign", store.StepState{Attempt: 2, Incidents: 1, Resolved: resolved, ResumeNote: "bob"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.Run{RunID: "r3", TaskID: "assign", Status: store.StatusFailed, Error: store.InterruptedError}
+	if !e.holdStep(step, &rec, "claude", false, true) {
+		t.Fatal("the cut-off step left the queue")
+	}
+	s := stepOf(t, st, "assign")
+	if s.Failures != 0 || s.Incident != nil || s.RetryAt != nil || s.ResumeNote != "bob" || s.Resolved == nil {
+		t.Fatalf("step = %+v, want no failure, no incident, due now, the answer kept", s)
+	}
+	if rec.Incident != 0 || rec.RetryAt != nil {
+		t.Fatalf("run = %+v, want neither an incident nor a retry recorded", rec)
+	}
+
+	// A run that ended on its own uses the answer up.
+	rec = store.Run{RunID: "r4", TaskID: "assign", Status: store.StatusFailed, Error: "exit 1"}
+	e.holdStep(step, &rec, "claude", false, false)
+	if s := stepOf(t, st, "assign"); s.ResumeNote != "" || s.Resolved != nil || s.Incident == nil {
+		t.Fatalf("step = %+v, want the answer used up and an incident open", s)
+	}
+}
+
+// A run that could not be launched gives back what its start took: the
+// step's attempt and the handler's claim on the incident, so the incident is
+// still diagnosed and the answer still delivered.
+func TestFailedLaunchGivesBackTheStart(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	e, st := newTestEngine(t, &stub{}, fc)
+	step, handler := assignStep(1), diagnosisOf("assign")
+	saveTasks(t, st, step, handler)
+	if err := st.UpdateState(func(cur *store.State) error {
+		cur.SetStep("assign", store.StepState{Attempt: 1, Failures: 1, Incidents: 1,
+			Incident: &store.Incident{Number: 1, Kind: store.IncidentFailed, Reason: "exit 1", OpenedAt: fc.Now()}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateState(func(cur *store.State) error {
+		stepStarted(cur, handler, fc.Now())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(t, st, "assign"); s.Incident.DiagnosisTask != "diagnose" {
+		t.Fatalf("incident = %+v, want it claimed by the handler", s.Incident)
+	}
+	e.undoStepStart(handler, before)
+	if s := stepOf(t, st, "assign"); s.Incident == nil || s.Incident.DiagnosisTask != "" || s.Incident.DiagnosisStartedAt != nil {
+		t.Fatalf("incident = %+v, want the claim given back", s.Incident)
+	}
+
+	resumed := store.StepState{Attempt: 1, Incidents: 1, ResumeNote: "bob",
+		Resolved: &store.Incident{Number: 1, Kind: store.IncidentNeedsInput, Reason: "who?"}}
+	if err := st.UpdateState(func(cur *store.State) error { cur.SetStep("assign", resumed); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if before, err = st.LoadState(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateState(func(cur *store.State) error { stepStarted(cur, step, fc.Now()); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.undoStepStart(step, before)
+	if s := stepOf(t, st, "assign"); s.Attempt != 1 || s.ResumeNote != "bob" || s.Resolved == nil {
+		t.Fatalf("step = %+v, want the attempt and the answer back", s)
+	}
+}
+
+// An incident whose handler does not take it on in time (its provider is
+// logged out, say) is pushed to the operator, once.
+func TestUnclaimedIncidentIsPushedOnce(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	e, st := newTestEngine(t, &stub{}, fc)
+	n := &capturingNotifier{}
+	e.SetNotifier(n)
+	saveTasks(t, st, assignStep(1), diagnosisOf("assign"))
+	if err := st.UpdateState(func(cur *store.State) error {
+		cur.SetStep("assign", store.StepState{Attempt: 1, Failures: 1, Incidents: 1,
+			Incident: &store.Incident{Number: 1, Kind: store.IncidentNeedsInput, Reason: "who reviews?", RunID: "r1", OpenedAt: fc.Now()}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconcile := func() {
+		t.Helper()
+		if _, err := e.reconcileWorkflows(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile()
+	if msgs := n.all(); len(msgs) != 0 {
+		t.Fatalf("notifications = %+v, want none while the handler may still take it on", msgs)
+	}
+	fc.Advance(IncidentClaimTimeout)
+	reconcile()
+	reconcile()
+	msgs := n.all()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Title, "needs input") || !strings.Contains(msgs[0].Message, "dispatchq step resume assign") {
+		t.Fatalf("notifications = %+v, want one push about the unclaimed incident", msgs)
+	}
+}
+
+// Starting a step by hand while its incident is open resolves the incident:
+// the run is told why it stopped, and a failure opens a fresh incident that
+// its handler diagnoses, rather than the handler running twice for the old one.
+func TestRunNowResolvesTheOpenIncident(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	r := &stub{result: func(req executor.Request, _ int) provider.Result {
+		return provider.Result{Status: store.StatusSuccess, SessionID: req.SessionID}
+	}}
+	e, st := newTestEngine(t, r, fc)
+	saveTasks(t, st, assignStep(1))
+	if err := st.UpdateState(func(cur *store.State) error {
+		cur.SetStep("assign", store.StepState{Attempt: 1, Failures: 1, Incidents: 1,
+			Incident: &store.Incident{Number: 1, Kind: store.IncidentFailed, Reason: "board timed out", OpenedAt: fc.Now(), DiagnosisTask: "diagnose"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RunTaskNow(context.Background(), "assign"); err != nil {
+		t.Fatal(err)
+	}
+	reqs := r.requests()
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Task.Prompt, "board timed out") || !hasEnv(reqs[0], EnvIncident+"=board timed out") {
+		t.Fatalf("requests = %+v, want the run told about the incident it resolves", reqs)
+	}
+	if q := queuedIDs(t, st); len(q) != 0 {
+		t.Fatalf("queue = %v, want the step retired after its success", q)
 	}
 }

@@ -93,6 +93,11 @@ func Resolve(t task.Task, tasks []task.Task, runs []store.Run) []Dependency {
 		case ranAtAll:
 			d.Run, d.Name = run, run.TaskName
 			d.Done = run.Status.Terminal() || run.Status == store.StatusRateLimited
+			// A recoverable step still in the queue is retrying or waiting on an
+			// incident: a failed attempt is not its outcome.
+			if stillQueued && queuedTask.Recoverable {
+				d.Done = false
+			}
 			if d.Name == "" {
 				d.Name = id
 			}
@@ -134,6 +139,11 @@ func successOf(id string, queued map[string]task.Task, latest map[string]store.R
 	}
 	if ranAtAll && run.Status == store.StatusSuccess {
 		d.Done = true
+		return d
+	}
+	// A step that has just succeeded leaves the queue a moment before its run
+	// is recorded as finished: until then it is not gone.
+	if ranAtAll && !run.Status.Terminal() {
 		return d
 	}
 	d.Gone = true

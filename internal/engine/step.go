@@ -29,6 +29,12 @@ const (
 	StepRetryMax  = 30 * time.Minute
 )
 
+// IncidentClaimTimeout is how long an incident may wait for its handler to
+// start before the operator is told about it directly, so a handler that
+// cannot run (its provider logged out, limited or disabled) does not leave
+// the incident unseen.
+const IncidentClaimTimeout = 15 * time.Minute
+
 // stepRetryDelay is how long a step waits after its n-th failure.
 func stepRetryDelay(failures int) time.Duration {
 	d := StepRetryBase
@@ -85,15 +91,21 @@ func stepAllows(t task.Task, st *store.State, now time.Time) bool {
 }
 
 // stepStarted writes down that a run of t is starting: a step counts the
-// attempt and uses up the answer it was resumed with, and a handler takes its
-// incident on so that it is never started for it a second time.
+// attempt, and a handler takes its incident on so that it is never started
+// for it a second time. The answer a step was resumed with stays until the
+// run has ended (holdStep), so a run that never got going or was cut off
+// gets it again. Starting a step by hand while an incident is open resolves
+// that incident, as a resume without a note would.
 func stepStarted(cur *store.State, t task.Task, now time.Time) {
 	if t.Recoverable {
 		s, _ := cur.Step(t.ID)
 		s.Attempt++
 		s.RetryAt = nil
-		s.ResumeNote = ""
-		s.Resolved = nil
+		if s.Incident != nil {
+			s.Resolved, s.Incident = s.Incident, nil
+			s.ResumeNote = ""
+			s.Failures = 0
+		}
 		cur.SetStep(t.ID, s)
 	}
 	if t.OnIncident != "" {
@@ -104,6 +116,37 @@ func stepStarted(cur *store.State, t task.Task, now time.Time) {
 			s.Incident.DiagnosisStartedAt = &at
 			cur.SetStep(t.OnIncident, s)
 		}
+	}
+}
+
+// undoStepStart takes back what stepStarted wrote for a run that could not be
+// launched: the step's attempt and the handler's claim on its incident, so
+// neither is lost to a start that never happened. before is the state the
+// start was worked out from.
+func (e *Engine) undoStepStart(t task.Task, before *store.State) {
+	if !t.Recoverable && t.OnIncident == "" {
+		return
+	}
+	err := e.store.UpdateStateRetrying(func(cur *store.State) error {
+		if t.Recoverable {
+			if s, ok := before.Step(t.ID); ok {
+				cur.SetStep(t.ID, s)
+			} else {
+				cur.ClearStep(t.ID)
+			}
+		}
+		if t.OnIncident != "" {
+			if s, ok := cur.Step(t.OnIncident); ok && s.Incident != nil &&
+				s.Incident.DiagnosisTask == t.ID && s.Incident.DiagnosisRunID == "" {
+				s.Incident.DiagnosisTask = ""
+				s.Incident.DiagnosisStartedAt = nil
+				cur.SetStep(t.OnIncident, s)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dispatchqd: task %s: take back the workflow start: %v\n", t.ID, err)
 	}
 }
 
@@ -125,10 +168,19 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 		s, _ := st.Step(t.ID)
 		out.attempt = s.Attempt + 1
 		out.env = append(out.env, EnvAttempt+"="+strconv.Itoa(out.attempt))
+		// A run started by hand while an incident is open resolves it.
+		resolved := s.Resolved
+		if resolved == nil {
+			resolved = s.Incident
+		}
+		_, waiting := st.PendingResume(t.ID)
 		switch {
-		case s.Resolved != nil:
+		case waiting:
+			// The session it continues was already told; it picks up where
+			// the limit or the cut stopped it.
+		case resolved != nil:
 			note := s.ResumeNote
-			out.env = append(out.env, EnvIncident+"="+s.Resolved.Reason)
+			out.env = append(out.env, EnvIncident+"="+resolved.Reason)
 			if note != "" {
 				out.env = append(out.env, EnvResumeNote+"="+note)
 			}
@@ -137,9 +189,9 @@ func stepRunFor(t task.Task, st *store.State, tasks []task.Task, runs func() []s
 				answer = "The answer, given by the operator:\n" + note
 			}
 			out.continuation = "DispatchQ resumed this task after it stopped for this reason: " +
-				oneLineText(s.Resolved.Reason) + "\n" + answer + "\n" +
+				oneLineText(resolved.Reason) + "\n" + answer + "\n" +
 				"Continue the task above with this. Check what of it is already done, do not repeat it, and finish what is missing."
-			out.prefix = "DispatchQ: this task ran before and stopped for this reason: " + oneLineText(s.Resolved.Reason) +
+			out.prefix = "DispatchQ: this task ran before and stopped for this reason: " + oneLineText(resolved.Reason) +
 				"\n" + answer + "\nWork already done in an earlier attempt (files, commits, posted comments) may exist; check before repeating it.\n"
 		case s.Failures > 0:
 			out.continuation = fmt.Sprintf("DispatchQ runs this task again (attempt %d; at most %d failed attempts). "+
@@ -219,12 +271,15 @@ func (e *Engine) applyInputRequest(t task.Task, rec *store.Run) {
 // cancellation retires it like any one-shot job. A failure is retried after
 // a growing delay until the step's attempts are used up; then, or for a run
 // that asked for input or hit a login problem, an incident opens and the step
-// waits for someone to resume it.
-func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named bool) bool {
+// waits for someone to resume it. A run DispatchQ itself cut off (interrupted)
+// that could not continue its session is neither: the step simply runs again,
+// keeping the answer it was resumed with.
+func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named, interrupted bool) bool {
 	if rec.Status == store.StatusSuccess || rec.Status == store.StatusCanceled {
 		return false
 	}
 	now := e.clock.Now()
+	handled := e.hasHandler(t.ID)
 	var opened *store.Incident
 	var retryAt *time.Time
 	err := e.store.UpdateStateRetrying(func(st *store.State) error {
@@ -236,6 +291,11 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named 
 			s.SessionID, s.ProviderID = rec.SessionID, providerID
 		}
 		s.LastError = rec.Error
+		cutOff := interrupted && rec.NeedsInput == ""
+		if !cutOff {
+			// The run that was given the answer has ended.
+			s.ResumeNote, s.Resolved = "", nil
+		}
 		st.ClearPendingResume(t.ID)
 		st.ClearCompletedOnce(t.ID)
 		open := func(kind, reason string) {
@@ -244,12 +304,16 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named 
 			s.Incident = &store.Incident{
 				Number: s.Incidents, Kind: kind, Reason: reason,
 				RunID: rec.RunID, OpenedAt: now, Failures: s.Failures,
+				Notified: !handled,
 			}
 			opened = s.Incident
 		}
 		switch {
 		case rec.NeedsInput != "":
 			open(store.IncidentNeedsInput, rec.NeedsInput)
+		case cutOff:
+			// Not the step's failure: it is due again straight away.
+			s.RetryAt = nil
 		case rec.Status == store.StatusAuthError:
 			// No retry mends a login.
 			s.Failures++
@@ -274,7 +338,7 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named 
 	if opened != nil {
 		rec.Incident = opened.Number
 		fmt.Fprintf(os.Stderr, "dispatchqd: task %q: incident %d opened (%s): %s\n", t.ID, opened.Number, opened.Kind, opened.Reason)
-		if !e.hasHandler(t.ID) {
+		if !handled {
 			e.notifyIncident(t, *opened)
 		}
 	}
@@ -379,6 +443,7 @@ func (e *Engine) reconcileWorkflows(cfg store.Config) (store.Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("load state: %w", err)
 	}
+	e.notifyUnclaimed(cfg, st)
 	if !branches && len(st.StepCancels) == 0 {
 		return cfg, nil
 	}
@@ -432,7 +497,10 @@ func (e *Engine) reconcileWorkflows(cfg store.Config) (store.Config, error) {
 				}
 				runsRead = true
 			}
-			if latestOf(runs, t.AfterSuccess).Status != store.StatusSuccess {
+			// A step that has just succeeded leaves the queue a moment before
+			// its run is recorded as finished; only a step that never ran or
+			// whose finished run did not succeed abandons the job.
+			if last := latestOf(runs, t.AfterSuccess).Status; last == "" || last.Terminal() && last != store.StatusSuccess {
 				drop[t.ID] = "the step it waits for, " + t.AfterSuccess + ", left the queue without succeeding"
 			}
 		}
@@ -594,5 +662,48 @@ func (e *Engine) clearStep(taskID string) {
 		return nil
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "dispatchqd: task %s: forget its workflow step: %v\n", taskID, err)
+	}
+}
+
+// notifyUnclaimed tells the operator about each open incident whose handler
+// has not taken it on within IncidentClaimTimeout, once.
+func (e *Engine) notifyUnclaimed(cfg store.Config, st *store.State) {
+	now := e.clock.Now()
+	var due []string
+	for id, s := range st.Steps {
+		if inc := s.Incident; inc != nil && !inc.Notified && inc.DiagnosisTask == "" && now.Sub(inc.OpenedAt) >= IncidentClaimTimeout {
+			due = append(due, id)
+		}
+	}
+	if len(due) == 0 {
+		return
+	}
+	slices.Sort(due)
+	var told []store.Incident
+	var tasks []task.Task
+	err := e.store.UpdateStateRetrying(func(cur *store.State) error {
+		told, tasks = nil, nil
+		for _, id := range due {
+			s, ok := cur.Step(id)
+			if !ok || s.Incident == nil || s.Incident.Notified || s.Incident.DiagnosisTask != "" {
+				continue
+			}
+			i := slices.IndexFunc(cfg.Tasks, func(q task.Task) bool { return q.ID == id })
+			if i < 0 {
+				continue
+			}
+			s.Incident.Notified = true
+			cur.SetStep(id, s)
+			told, tasks = append(told, *s.Incident), append(tasks, cfg.Tasks[i])
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dispatchqd: workflow: mark unclaimed incidents: %v\n", err)
+		return
+	}
+	for i, inc := range told {
+		fmt.Fprintf(os.Stderr, "dispatchqd: task %q: incident %d not taken on by its handler in %s\n", tasks[i].ID, inc.Number, IncidentClaimTimeout)
+		e.notifyIncident(tasks[i], inc)
 	}
 }

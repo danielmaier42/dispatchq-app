@@ -153,3 +153,32 @@ func TestAfterSuccessWaitsForASuccessThatLeftTheQueue(t *testing.T) {
 		t.Fatal("a step that left the queue without succeeding released its follow-up")
 	}
 }
+
+// A step that has just succeeded is retired a moment before its run is
+// recorded as finished; its follow-up is neither released nor abandoned then.
+func TestAfterSuccessWaitsWhileTheStepsRunIsBeingRecorded(t *testing.T) {
+	review := task.Task{ID: "review", AfterSuccess: "assign"}
+	running := store.Run{RunID: "r1", TaskID: "assign", Status: store.StatusRunning}
+	deps := Resolve(review, []task.Task{review}, []store.Run{running})
+	if done, _ := Ready(deps); done || Abandoned(deps) {
+		t.Fatal("a step whose run is still being recorded released or abandoned its follow-up")
+	}
+}
+
+// --depends-on on a recoverable step waits for its outcome: a failed attempt
+// while it is still queued is a retry or an incident, not the end.
+func TestDependsOnARecoverableStepWaitsForItsOutcome(t *testing.T) {
+	join := task.Task{ID: "join", DependsOn: []string{"assign"}}
+	step := task.Task{ID: "assign", Name: "Assign", Recoverable: true}
+	failed := store.Run{RunID: "r1", TaskID: "assign", Status: store.StatusFailed}
+	if done, _ := Ready(Resolve(join, []task.Task{step, join}, []store.Run{failed})); done {
+		t.Fatal("a failed attempt of a queued recoverable step released the join")
+	}
+	if done, _ := Ready(Resolve(join, []task.Task{join}, []store.Run{failed})); !done {
+		t.Fatal("the join did not run after the step left the queue")
+	}
+	plain := task.Task{ID: "assign", Name: "Assign"}
+	if done, _ := Ready(Resolve(join, []task.Task{plain, join}, []store.Run{failed})); !done {
+		t.Fatal("--depends-on changed for a plain job")
+	}
+}

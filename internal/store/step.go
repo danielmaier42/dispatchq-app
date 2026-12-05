@@ -43,6 +43,10 @@ type Incident struct {
 	DiagnosisStatus RunStatus `json:"diagnosis_status,omitempty"`
 	// DiagnosisError is what went wrong when it did not succeed.
 	DiagnosisError string `json:"diagnosis_error,omitempty"`
+	// Notified is set once the operator has been told about the incident
+	// directly: when the step has no handler, or its handler did not take the
+	// incident on in time.
+	Notified bool `json:"notified,omitempty"`
 }
 
 // DiagnosisFailed reports a handler run that ended without success: the

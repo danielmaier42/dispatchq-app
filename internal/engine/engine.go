@@ -454,6 +454,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		notes := runNotes(s.resolved, dropped)
 		step := stepRunFor(s.task, st, cfg.Tasks, history)
 		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, step, sessionID, resume, notes, now); err != nil {
+			e.undoStepStart(s.task, st)
 			return err
 		}
 	}
@@ -1366,7 +1367,7 @@ func (e *Engine) sessionFor(t task.Task, st *store.State, providerID string) (se
 	}
 	pending, ok := st.PendingResume(t.ID)
 	if !ok && t.Recoverable {
-		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil) {
+		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil || s.Incident != nil) {
 			if s.ProviderID == "" || s.ProviderID == providerID {
 				return s.SessionID, continueStep, ""
 			}
@@ -1547,7 +1548,7 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 		}
 	case how.interrupted && rec.NeedsInput == "" && e.resumeAfterInterrupt(t, rec, providerID, res.SessionConfirmed):
 		rec.Error += "; " + resumeAfterInterruptNote
-	case t.Recoverable && e.holdStep(t, &rec, providerID, res.SessionConfirmed):
+	case t.Recoverable && e.holdStep(t, &rec, providerID, res.SessionConfirmed, how.interrupted):
 		// The step stays queued: for a retry, or with an open incident.
 	case t.OnIncident != "" && e.keepHandler(t, rec):
 		// The handler stays queued for the step's next incident.
@@ -1978,6 +1979,9 @@ func (e *Engine) RunTaskNow(ctx context.Context, taskID string) error {
 	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce())
 	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], step, sessionID, resume, notes, now)
 	e.mu.Unlock()
+	if startErr != nil {
+		e.undoStepStart(*target, st)
+	}
 
 	e.WaitIdle()
 	return startErr

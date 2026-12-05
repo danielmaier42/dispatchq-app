@@ -144,6 +144,30 @@ type Task struct {
 	// looking for run logs. It means nothing without DependsOn.
 	IncludeResults bool `toml:"include_results,omitempty" json:"include_results,omitempty"`
 
+	// Recoverable makes a one-shot job a workflow step that is not given up on.
+	// A failed run is tried again until MaxAttempts runs have failed; then, or
+	// as soon as a run says it needs a person (`dispatchq needs-input`), the job
+	// stays in the queue with an open incident instead of being retired. It
+	// runs again, continuing its own session where it can, once the incident is
+	// resumed (`dispatchq step resume`), and leaves the queue only on success or
+	// when the step is canceled. A rate-limit pause or a run DispatchQ cut off
+	// counts as neither a failure nor an incident.
+	Recoverable bool `toml:"recoverable,omitempty" json:"recoverable,omitempty"`
+	// MaxAttempts is how many failed runs a recoverable job may have before
+	// its failure becomes an incident. Zero means one: no retry.
+	MaxAttempts int `toml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
+	// AfterSuccess names a job this one waits for to succeed. Unlike
+	// DependsOn, a failure does not release it: it runs once the job named
+	// here has a successful run and has left the queue, and it is dropped
+	// from the queue if that job leaves it any other way (canceled, deleted).
+	AfterSuccess string `toml:"after_success,omitempty" json:"after_success,omitempty"`
+	// OnIncident names a recoverable job this one handles incidents of: it
+	// runs once for every incident that job opens (a failure after its
+	// retries, a question it asked), with the incident in front of its
+	// prompt, and stays queued in between. It leaves the queue with the job
+	// it handles.
+	OnIncident string `toml:"on_incident,omitempty" json:"on_incident,omitempty"`
+
 	// ParentRun is the run that queued this task, when one did.
 	ParentRun string `toml:"parent_run,omitempty" json:"parent_run,omitempty"`
 	// WorkflowID groups everything that came out of one piece of work. A task
@@ -244,6 +268,9 @@ func (t Task) Validate() error {
 	if len(t.DependsOn) > 0 && t.Trigger == TriggerCron {
 		return fmt.Errorf("%w: a recurring task cannot depend on other jobs", ErrInvalidTask)
 	}
+	if err := t.checkWorkflow(); err != nil {
+		return err
+	}
 	for _, dep := range t.DependsOn {
 		if dep == t.ID {
 			return fmt.Errorf("%w: task %q cannot depend on itself", ErrInvalidTask, t.ID)
@@ -254,6 +281,53 @@ func (t Task) Validate() error {
 	}
 
 	return nil
+}
+
+// MaxAttemptsLimit bounds MaxAttempts. A step that has failed this often is
+// not going to succeed on the next try; it needs someone to look at it.
+const MaxAttemptsLimit = 10
+
+// checkWorkflow validates the outcome-dependent workflow settings: a
+// recoverable step, a job that runs after its success, and one that handles
+// its incidents. All three are one-shot only: a recurring job has no single
+// outcome to wait for, and a recurring step would reopen what it resolved.
+func (t Task) checkWorkflow() error {
+	if t.MaxAttempts < 0 || t.MaxAttempts > MaxAttemptsLimit {
+		return fmt.Errorf("%w: max_attempts must be between 1 and %d", ErrInvalidTask, MaxAttemptsLimit)
+	}
+	if t.MaxAttempts > 0 && !t.Recoverable {
+		return fmt.Errorf("%w: max_attempts needs a recoverable job", ErrInvalidTask)
+	}
+	if t.AfterSuccess != "" && t.OnIncident != "" {
+		return fmt.Errorf("%w: a job runs after another's success or handles its incidents, not both", ErrInvalidTask)
+	}
+	if t.OnIncident != "" && t.Recoverable {
+		return fmt.Errorf("%w: an incident handler cannot be recoverable itself", ErrInvalidTask)
+	}
+	if (t.Recoverable || t.AfterSuccess != "" || t.OnIncident != "") && t.Trigger == TriggerCron {
+		return fmt.Errorf("%w: a recurring task cannot be a workflow step", ErrInvalidTask)
+	}
+	for _, ref := range []struct{ flag, id string }{{"after_success", t.AfterSuccess}, {"on_incident", t.OnIncident}} {
+		if ref.id == "" {
+			continue
+		}
+		if ref.id == t.ID {
+			return fmt.Errorf("%w: task %q cannot wait for itself", ErrInvalidTask, t.ID)
+		}
+		if err := CheckID(ref.id); err != nil {
+			return fmt.Errorf("%w: %s %q: %w", ErrInvalidTask, ref.flag, ref.id, err)
+		}
+	}
+	return nil
+}
+
+// Attempts is how many failed runs the job may have before its failure
+// becomes an incident.
+func (t Task) Attempts() int {
+	if t.MaxAttempts < 1 {
+		return 1
+	}
+	return t.MaxAttempts
 }
 
 // noun is what the job's text is called: a script or a prompt.

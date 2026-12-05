@@ -37,9 +37,13 @@ func AddTask(s *store.Store, t task.Task) error {
 	if err := forgetTaskState(s, t.ID); err != nil {
 		return err
 	}
+	ran := ranInHistory(s)
 	return s.UpdateConfig(func(cfg *store.Config) error {
 		if indexOf(cfg.Tasks, t.ID) >= 0 {
 			return fmt.Errorf("task %q already exists", t.ID)
+		}
+		if err := checkWorkflowRefs(*cfg, t, ran); err != nil {
+			return err
 		}
 		if err := placeFolder(*cfg, &t); err != nil {
 			return err

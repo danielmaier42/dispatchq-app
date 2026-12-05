@@ -130,3 +130,26 @@ func TestContextOfNothingIsNothing(t *testing.T) {
 		t.Fatalf("context = %q, want nothing", got)
 	}
 }
+
+func TestAfterSuccessWaitsForASuccessThatLeftTheQueue(t *testing.T) {
+	review := task.Task{ID: "review", AfterSuccess: "assign"}
+	step := task.Task{ID: "assign", Name: "Assign"}
+	ok := store.Run{RunID: "r1", TaskID: "assign", Status: store.StatusSuccess}
+	failed := store.Run{RunID: "r1", TaskID: "assign", Status: store.StatusFailed}
+
+	// Still queued: retrying or on an incident, whatever the last run said.
+	for _, runs := range [][]store.Run{nil, {failed}, {ok}} {
+		deps := Resolve(review, []task.Task{step, review}, runs)
+		if done, _ := Ready(deps); done || Abandoned(deps) {
+			t.Fatalf("runs %v: released or abandoned while the step is queued", runs)
+		}
+	}
+	deps := Resolve(review, []task.Task{review}, []store.Run{ok})
+	if done, _ := Ready(deps); !done {
+		t.Fatal("not released after the step succeeded and left the queue")
+	}
+	deps = Resolve(review, []task.Task{review}, []store.Run{failed})
+	if done, _ := Ready(deps); done || !Abandoned(deps) {
+		t.Fatal("a step that left the queue without succeeding released its follow-up")
+	}
+}

@@ -141,6 +141,17 @@ type Run struct {
 	// StatusRateLimited.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
 
+	// NeedsInput is the question the run asked through `dispatchq
+	// needs-input`. Such a run is recorded as failed: it did not do its job.
+	NeedsInput string `json:"needs_input,omitempty"`
+	// RetryAt is when a recoverable step whose run failed is tried again.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+	// Incident is the number of the incident the run opened on its
+	// recoverable step, zero when it opened none.
+	Incident int `json:"incident,omitempty"`
+	// Attempt is which run of a recoverable step this was, from 1.
+	Attempt int `json:"attempt,omitempty"`
+
 	// Metrics reported by the CLI's result event (zero when unavailable).
 	CostUSD      float64 `json:"cost_usd,omitempty"`
 	InputTokens  int     `json:"input_tokens,omitempty"`

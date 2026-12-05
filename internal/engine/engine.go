@@ -312,6 +312,12 @@ func (e *Engine) Tick(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	// A canceled workflow goes, and so do jobs nothing will ever start, before
+	// anything is decided: even while runs are paused, a cancellation is the
+	// operator's and takes effect.
+	if cfg, err = e.reconcileWorkflows(cfg); err != nil {
+		return err
+	}
 	// The global pause switch stops the queue dead: nothing new is started, and
 	// no scheduling state is touched, so a task that came due while paused runs
 	// as soon as the switch goes off again.
@@ -434,6 +440,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 			for _, s := range starts {
 				cur.RecordStart(s.task.ID, now)
 				cur.RecordRun(s.task.ID, now)
+				stepStarted(cur, s.task, now)
 			}
 			return nil
 		}); err != nil {
@@ -441,10 +448,12 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 
+	history := e.historyOnce()
 	for _, s := range starts {
 		sessionID, resume, dropped := e.sessionFor(s.task, st, s.resolved.Instance.ID)
 		notes := runNotes(s.resolved, dropped)
-		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, sessionID, resume, notes, now); err != nil {
+		step := stepRunFor(s.task, st, cfg.Tasks, history)
+		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, step, sessionID, resume, notes, now); err != nil {
 			return err
 		}
 	}
@@ -700,6 +709,9 @@ func runNotes(res provider.Resolved, dropped string) []string {
 // balance stopped it, would never be picked up again: neither on another pool
 // member or fallback right away, nor on its own account once that reopens.
 func (e *Engine) isDue(t task.Task, st *store.State, deps dependencyState, now time.Time) (bool, error) {
+	if !stepAllows(t, st, now) {
+		return false, nil
+	}
 	anchor, _ := st.LastStart(t.ID)
 	ok, err := schedule.Due(t, schedule.Inputs{
 		Now:             now,
@@ -737,7 +749,7 @@ func (d dependencyState) met(taskID string) bool {
 func (e *Engine) dependencyState(cfg store.Config) (dependencyState, error) {
 	var waiting []task.Task
 	for _, t := range cfg.Tasks {
-		if len(t.DependsOn) > 0 {
+		if workflow.Waits(t) {
 			waiting = append(waiting, t)
 		}
 	}
@@ -947,7 +959,7 @@ func (e *Engine) runningState() schedule.Running {
 // persisted the RecordStart. sessionID/resume come from the caller's snapshot,
 // notes are the remarks that go into the run's log before the harness starts
 // writing (see runNotes).
-func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provider.Resolved, deps []workflow.Dependency, sessionID string, resume resumeMode, notes []string, started time.Time) error {
+func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provider.Resolved, deps []workflow.Dependency, step stepRun, sessionID string, resume resumeMode, notes []string, started time.Time) error {
 	runID := e.newRunID()
 
 	logFile, err := os.Create(e.store.LogPath(runID))
@@ -983,6 +995,7 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 		// The identity is written down now, while it is true. A provider renamed
 		// or removed tomorrow must not change what this run says it ran on.
 		Provider: runProvider(t, resolved),
+		Attempt:  step.attempt,
 	}
 	// Record the start before marking the task active, so a failure here leaves
 	// no task stuck in the running set (which would block the scheduler). A
@@ -1045,10 +1058,24 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 		sourceErr = nil
 		writeNote(logFile, "Continuing the session DispatchQ cut off; the model is asked to finish only what is missing.")
 	}
+	// A workflow step that failed or was resumed continues its own session
+	// with what happened since; one that starts fresh, and an incident
+	// handler, read it in front of their prompt (a script on standard input).
+	switch {
+	case resume == continueStep && !t.IsScript():
+		prompted.Prompt = step.continuation
+		sourceErr = nil
+		writeNote(logFile, fmt.Sprintf("Attempt %d continues the session of the previous attempt.", step.attempt))
+	case step.prefix != "" && t.IsScript():
+		stdin = step.prefix + stdin
+	case step.prefix != "":
+		prompted.Prompt = step.prefix + "\n" + prompted.Prompt
+	}
 
 	req := executor.Request{
 		Task:               prompted,
 		Stdin:              stdin,
+		Env:                step.env,
 		WorkflowID:         workflowID,
 		Provider:           resolved.Instance,
 		InheritProvider:    inheritedProvider(resolved),
@@ -1305,6 +1332,9 @@ const (
 	// continueInterrupted continues a session DispatchQ cut off, with
 	// interruptedContinuationPrompt instead of the task's prompt.
 	continueInterrupted
+	// continueStep continues the session of a workflow step's previous attempt,
+	// with what happened since instead of the task's prompt.
+	continueStep
 )
 
 // interruptedContinuationPrompt is what a session DispatchQ cut off is
@@ -1335,6 +1365,16 @@ func (e *Engine) sessionFor(t task.Task, st *store.State, providerID string) (se
 		return "", startFresh, ""
 	}
 	pending, ok := st.PendingResume(t.ID)
+	if !ok && t.Recoverable {
+		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil) {
+			if s.ProviderID == "" || s.ProviderID == providerID {
+				return s.SessionID, continueStep, ""
+			}
+			return e.newSessionID(), startFresh, fmt.Sprintf(
+				"the previous attempt's session belongs to provider %q and this task now runs on %q, so it starts fresh",
+				s.ProviderID, providerID)
+		}
+	}
 	switch {
 	case !ok:
 		return e.newSessionID(), startFresh, ""
@@ -1459,6 +1499,11 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 			rec.Error = "taken over in Terminal by the user"
 		}
 	}
+	// A run that said it cannot go on without a person did not do its job,
+	// whatever its exit said.
+	if !how.keepSchedule {
+		e.applyInputRequest(t, &rec)
+	}
 
 	// Targeted state update: touch only this task's keys so a concurrent API
 	// read-status change is preserved.
@@ -1500,11 +1545,16 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "dispatchqd: task %s: keep the session waiting for the limit to reset: %v\n", t.ID, err)
 		}
+	case how.interrupted && rec.NeedsInput == "" && e.resumeAfterInterrupt(t, rec, providerID, res.SessionConfirmed):
+		rec.Error += "; " + resumeAfterInterruptNote
+	case t.Recoverable && e.holdStep(t, &rec, providerID, res.SessionConfirmed):
+		// The step stays queued: for a retry, or with an open incident.
+	case t.OnIncident != "" && e.keepHandler(t, rec):
+		// The handler stays queued for the step's next incident.
 	default:
-		if how.interrupted && e.resumeAfterInterrupt(t, rec, providerID, res.SessionConfirmed) {
-			rec.Error += "; " + resumeAfterInterruptNote
-		} else {
-			e.retire(t.ID, oneShotTrigger(t.Trigger))
+		e.retire(t.ID, oneShotTrigger(t.Trigger))
+		if t.Recoverable {
+			e.clearStep(t.ID)
 		}
 	}
 
@@ -1846,6 +1896,11 @@ func (e *Engine) wakeCandidates(cfg store.Config, st *store.State, now time.Time
 				out = append(out, sched.Next(anchor))
 			}
 		}
+		// A failed workflow step is tried again at a set time, which the
+		// Computer has to be awake for like any other.
+		if s, ok := st.Step(t.ID); t.Recoverable && ok && s.RetryAt != nil && s.RetryAt.After(now) {
+			out = append(out, *s.RetryAt)
+		}
 	}
 	return out
 }
@@ -1914,12 +1969,14 @@ func (e *Engine) RunTaskNow(ctx context.Context, taskID string) error {
 	if err := e.store.UpdateState(func(cur *store.State) error {
 		cur.RecordStart(taskID, now)
 		cur.RecordRun(taskID, now)
+		stepStarted(cur, *target, now)
 		return nil
 	}); err != nil {
 		e.mu.Unlock()
 		return fmt.Errorf("record run start: %w", err)
 	}
-	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], sessionID, resume, notes, now)
+	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce())
+	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], step, sessionID, resume, notes, now)
 	e.mu.Unlock()
 
 	e.WaitIdle()

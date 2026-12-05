@@ -87,6 +87,7 @@ workflow engine:
 - [What every run is told](#what-every-run-is-told)
 - [Letting a task queue follow-up work](#letting-a-task-queue-follow-up-work)
 - [Asking several providers at once](#asking-several-providers-at-once)
+- [Workflows that recover](#workflows-that-recover)
 - [Letting a task publish artifacts](#letting-a-task-publish-artifacts)
 - [Letting a task send a notification](#letting-a-task-send-a-notification)
 - [Script jobs](#script-jobs)
@@ -443,6 +444,10 @@ explains it.
 - **Fan-out and join.** One job per provider, and a job that waits for all of
   them and combines the results. See
   [Asking several providers at once](#asking-several-providers-at-once).
+- **Workflows that recover.** A step that is retried and then waits with an
+  incident instead of failing for good, a job that runs only after its
+  success, and one that runs once per incident to ask you. See
+  [Workflows that recover](#workflows-that-recover).
 - **Artifacts.** A run publishes a file with `dispatchq publish`; it lands in the
   Artifacts view with an in-app viewer for HTML, PDF, images, Markdown and text. See
   [Letting a task publish artifacts](#letting-a-task-publish-artifacts).
@@ -1257,6 +1262,8 @@ dispatchq add    --id ID (--prompt P | --source-file PATH) --dir DIR [--name N] 
                [--provider ID] [--model M] [--reasoning-effort E] [--parallel]
                [--skip-permissions] [--notify] [--quiet-history]
                [--backfill]                    # run only on allowance that would go unused
+               [--recoverable] [--max-attempts N]   # a workflow step (see Workflows that recover)
+               [--after-success JOBID | --on-incident JOBID]
 dispatchq edit   ID                              # open the whole task in $EDITOR
 dispatchq edit   ID [--name N] [--prompt P | --prompt-file PATH | --source-file PATH] [--dir DIR]
                [--group G]                     # "" takes it out of its group
@@ -1275,6 +1282,13 @@ dispatchq queue  (--prompt P | --source-file PATH) [--at RFC3339 | --in DUR | --
                [--include-results]                # and put their answers in the prompt
                                                   # (a script reads them on stdin)
                [--json]                           # print the new job, id included
+               [--recoverable] [--max-attempts N] # keep it on failure: retry, then an incident
+               [--after-success JOBID]            # run once that job has succeeded
+               [--on-incident JOBID]              # run once per incident of that step
+dispatchq needs-input --question Q               # from inside a run: it cannot go on without this answer
+dispatchq step show ID [--json]                  # a workflow step: attempts, retry, incident, waiting jobs
+dispatchq step resume ID [--note TEXT]           # close its incident; it runs again with TEXT as the answer
+dispatchq step cancel ID                         # take the step and every job waiting on it out of the queue
 dispatchq publish --file PATH [--title T] [--description D]   # publish a file as an artifact
 dispatchq artifacts list [--json] [--origin ID] [--since TS]   # published artifacts, oldest first; TS is RFC3339 or a duration like 24h
 dispatchq notify --title T --message M [--url U]  # send a notification, no artifact
@@ -1643,6 +1657,92 @@ with the names on hover), and the Log groups the runs of one workflow into a
 single **Workflow** block instead of scattering them among unrelated runs. A job
 queued by a run joins that run's workflow, which is also what groups an ordinary
 self-queued chain.
+
+## Workflows that recover
+
+`--depends-on` releases a join whatever became of the jobs it waited for. Some
+work needs the opposite: the next step only after the previous one really
+succeeded, and someone asked when it cannot. Take a board watcher that finds a
+pull request without a reviewer. It queues three jobs:
+
+```sh
+# the step: assign a reviewer, retried up to 3 times before it is given to a person
+dispatchq queue --json --name "Assign reviewer" --max-attempts 3 \
+  --prompt "Assign a reviewer to PR 42 from the team list"            # → q-…-a1b2c3
+
+# the work: runs once, after the assignment succeeded
+dispatchq queue --name "Review PR 42" --after-success q-…-a1b2c3 --include-results \
+  --prompt "Review PR 42"
+
+# the diagnosis: runs when the assignment needs attention
+dispatchq queue --name "Diagnose assignment" --on-incident q-…-a1b2c3 \
+  --prompt "Find out what the assignment needs and ask me one concrete question in T3"
+```
+
+**The step.** `--recoverable` (or `--max-attempts N`, which implies it) makes a
+one-shot job a step that is not given up on:
+
+- A failed run is tried again after 2 minutes, then 4, 8 and 16, at most 30,
+  until N runs have failed (one without `--max-attempts`). The retry continues
+  the failed run's session and is told what went wrong, so it does not redo
+  what the earlier attempt finished. A script reads its attempt in
+  `DISPATCHQ_ATTEMPT`.
+- A rate-limit pause is not a failure: the session waits and continues as
+  always, and no attempt is used up. Nor is a run DispatchQ itself cut off
+  (a restart), which continues its session once.
+- After the last attempt, after a login problem, or as soon as a run calls
+  `dispatchq needs-input --question "…"`, the step opens an **incident**. It
+  stays in the queue and does not run again until it is resumed or canceled.
+  A run that asked for input is recorded as failed, with the question.
+
+**The diagnosis.** A job queued with `--on-incident STEP` runs once for every
+incident of that step, with the incident (the question or the error, the run
+and its log, its last answer) in front of its prompt, or on a script's
+standard input; `DISPATCHQ_STEP_ID` and `DISPATCHQ_INCIDENT` name it too. It is
+how the operator gets asked: the diagnosis can publish an artifact that your
+handover opens as a T3 Code thread, or send a notification. It runs once per
+incident: neither a restart nor the queue coming round again starts it a
+second time, and a step has at most one such job. Between incidents it waits
+in the queue. If the diagnosis fails, you get a notification that says so and
+what is still open, and the queue marks the step **Diagnosis failed**. A step
+without a diagnosis job notifies about the incident itself.
+
+In the queue a step shows its state as a chip in place of the plain wait:
+**Needs input** or **Failed** while an incident is open, **Retrying** between
+attempts, **Canceling** with its workflow; a diagnosis job shows **On
+incident**. Hovering the chip gives the reason and the resume command.
+
+**Resuming.** Once the answer is there, in chat or wherever the caller looks:
+
+```sh
+dispatchq step resume q-…-a1b2c3 --note "Bob reviews it"
+```
+
+The incident closes, the step's attempts start over, and its next run
+continues the same session with the note as the answer (a script gets it in
+`DISPATCHQ_RESUME_NOTE`). `--note` is optional when the cause was fixed
+somewhere else. Everything is kept in `state.json`, so attempts, incidents and
+the session survive a restart of the daemon or the Computer.
+
+**The work.** A job queued with `--after-success STEP` runs once the step has
+a successful run and has left the queue, exactly once. A failure does not
+release it, unlike `--depends-on`. `--include-results` hands it what the step
+answered. The two can be combined with `--depends-on`.
+
+**Canceling.** `dispatchq step cancel STEP` takes the step out of the queue
+together with every job waiting on it, however far down the chain, and stops
+any of their runs in flight. The daemon does it on its next pass. Deleting the
+step, or stopping its run in the app, has the same effect on the jobs waiting
+for it; a diagnosis job also leaves the queue once its step succeeded.
+
+`dispatchq step show STEP` prints where a step stands: its attempts, the next
+retry, the open incident and how its diagnosis went, and the jobs waiting on
+it; `--json` for scripts.
+
+**Who does what.** DispatchQ owns the scheduling: retries, incidents, which
+job runs when and how often. Reading the board, assigning the reviewer and
+keeping track of what was already done on the board belong to the jobs and
+skills you queue.
 
 ## Letting a task publish artifacts
 
@@ -2350,6 +2450,9 @@ webhook) and to the **Notifications** view. What is announced, and how often:
 | A due task has not started | Not announced. The Queue shows the wait duration and current reason; long waits are recorded in the daemon log. | — |
 | A provider stops or resumes running tasks | Once per change (unchanged). | Normal |
 | A run is cancelled, a resume dropped, a run taken over | Not announced: you did it yourself, and the Log records it as `canceled`. | — |
+| A recoverable workflow step fails and will be retried | Not announced: the retry is the queue working. The Log records the failed run. | — |
+| A workflow step opens an incident | Not announced when a diagnosis job takes it (that job asks you). Without one, once per incident, with the reason and the `dispatchq step resume` command. | Normal |
+| The diagnosis of an incident fails | Like a failed run, titled *diagnosis of … failed*, naming what is still open. | Normal |
 
 The failure streaks are kept in `failing.json`, so a restart neither announces
 a streak again nor forgets to say it ended. Pause announcements are kept in
@@ -2402,7 +2505,7 @@ environment variable):
 | `inbox.json` | The last 1000 notifications the daemon sent (title, message, kind, what each points at, read flag), as listed in the Notifications view. An unread failure notification is kept until it is read, however old. |
 | `deliveries.json` | Notifications a channel has not taken yet (which channel, how often tried, when next, the last error), retried for up to a day (normally absent). See [When DispatchQ notifies](#when-dispatchq-notifies). |
 | `failing.json` | Tasks failing right now: since when, how often, and the Notifications row that counts it (normally absent). |
-| `state.json` | Machine bookkeeping: read/unread flags (runs and artifacts), which artifacts have been notified about, cron anchors, pending-resume sessions (including one a DispatchQ restart cut off), one-shot tasks whose removal from the queue is still owed, the process of each run in flight (so a restarted daemon can take it back), the provider health you were last told about, the latest credit proof of each API-key account (ping or run, answered or refused), which queue groups are folded shut, dismissed update version, the What's new edition you closed, whether the check for tasks that still use the 1.x names is done. |
+| `state.json` | Machine bookkeeping: read/unread flags (runs and artifacts), which artifacts have been notified about, cron anchors, pending-resume sessions (including one a DispatchQ restart cut off), one-shot tasks whose removal from the queue is still owed, the process of each run in flight (so a restarted daemon can take it back), the provider health you were last told about, the latest credit proof of each API-key account (ping or run, answered or refused), each workflow step's attempts, retry time, open incident and the session its next attempt continues, a question a run asked with `needs-input`, workflow steps being canceled, which queue groups are folded shut, dismissed update version, the What's new edition you closed, whether the check for tasks that still use the 1.x names is done. |
 | `dispatchqd.out.log` / `dispatchqd.err.log` | Daemon stdout/stderr on macOS; on Windows the daemon log is `dispatchqd.log`. Every line the daemon prints starts with its local time (RFC 3339, e.g. `2026-11-11T17:05:09+01:00`); a Go crash trace is written as it is. |
 | `../claudeq` | After an update from a 1.x version: a link from the old data folder to this one. |
 | `.lock` / `.daemon.lock` | Lock files, both empty of interest. `.lock` serializes config/state writes between the daemon and a `dispatchq` command; `.daemon.lock` holds the running daemon's pid and is what makes a second daemon on the same store refuse to start. Both are released when the holding process exits, so neither needs clearing by hand. |

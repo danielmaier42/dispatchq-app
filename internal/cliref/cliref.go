@@ -157,23 +157,41 @@ func taskFlags() []Flag {
 	}
 }
 
+// workflowFlags put a new job into an outcome-dependent workflow.
+func workflowFlags() []Flag {
+	return []Flag{
+		boolFlag("recoverable", "keep the job on failure: retry it, then wait with an open incident until step resume"),
+		flag("max-attempts", "N", "failed runs before an incident opens; implies --recoverable"),
+		flag("after-success", "JOBID", "run once this job has succeeded; dropped if it is canceled or deleted"),
+		flag("on-incident", "JOBID", "run once for every incident of this recoverable job"),
+	}
+}
+
 func with(base []Flag, extra ...Flag) []Flag { return append(base, extra...) }
 
 var commands = []Command{
 	{Path: []string{"list"}, Flags: []Flag{jsonFlag}, Access: Read, Help: "the queued tasks"},
 	{Path: []string{"show"}, Args: []Arg{arg("ID")}, Flags: []Flag{jsonFlag}, Access: Read, Help: "one task in full, prompt included"},
-	{Path: []string{"add"}, Flags: with([]Flag{flag("id", "ID", "unique task id")}, with(taskFlags(), flag("trigger", "asap|fixed|cron", "when it runs"))...), Access: Write, Help: "add a task"},
+	{Path: []string{"add"}, Flags: with([]Flag{flag("id", "ID", "unique task id")}, with(with(taskFlags(), flag("trigger", "asap|fixed|cron", "when it runs")), workflowFlags()...)...), Access: Write, Help: "add a task"},
 	{Path: []string{"edit"}, Args: []Arg{arg("ID")}, Flags: with(taskFlags(),
 		flag("trigger", "asap|fixed|cron", "when it runs"),
 		pathFlag("prompt-file", "read the prompt from a file"),
 		boolFlag("enabled", "enable or disable the task"),
 	), Access: Write, MinFlags: 1, Help: "change a task; only the flags given change (without flags it opens $EDITOR)"},
-	{Path: []string{"queue"}, Flags: with(taskFlags(),
+	{Path: []string{"queue"}, Flags: with(with(taskFlags(),
 		flag("in", "DUR", "run after a delay such as 90m"),
 		Flag{Name: "depends-on", Value: "JOBID", Repeat: true, Help: "wait for an existing job; repeatable"},
 		boolFlag("include-results", "put the awaited jobs' answers in front of the prompt (a script's stdin)"),
 		jsonFlag,
-	), Access: Write, Help: "queue a follow-up task; settings not given are inherited from the calling task"},
+	), workflowFlags()...), Access: Write, Help: "queue a follow-up task; settings not given are inherited from the calling task"},
+	{Path: []string{"needs-input"}, Flags: []Flag{
+		flag("question", "Q", "the one concrete question only a person can answer"),
+	}, Access: Write, Help: "from inside a run: it cannot go on without this answer"},
+	{Path: []string{"step", "show"}, Args: []Arg{arg("ID")}, Flags: []Flag{jsonFlag}, Access: Read, Help: "a workflow step: attempts, retry, open incident, jobs waiting on it"},
+	{Path: []string{"step", "resume"}, Args: []Arg{arg("ID")}, Flags: []Flag{
+		flag("note", "TEXT", "the answer to its question, or what was fixed"),
+	}, Access: Write, Help: "close a step's open incident so it runs again, continuing its session"},
+	{Path: []string{"step", "cancel"}, Args: []Arg{arg("ID")}, Access: Write, Help: "take a step and every job waiting on it out of the queue, stopping their runs"},
 	{Path: []string{"publish"}, Flags: []Flag{
 		pathFlag("file", "the file to publish"),
 		flag("title", "T", "short title"),

@@ -59,6 +59,12 @@ export interface Task {
   notify_on_result?: boolean
   depends_on?: string[]
   include_results?: boolean
+  // Outcome-dependent workflow, fixed when queued: a step kept for retries and
+  // incidents, a job after its success, a job that handles its incidents.
+  recoverable?: boolean
+  max_attempts?: number
+  after_success?: string
+  on_incident?: string
   parent_run?: string
   workflow_id?: string
   // Set by the job that created this task; never editable.
@@ -98,7 +104,11 @@ export interface QueueTask extends Task {
   // Names of the jobs this one still waits for.
   waiting_for?: string[]
   hold?: TaskHold
+  // What a workflow job waits on, when hold is about that.
+  step_state?: StepState
 }
+
+export type StepState = 'needs_input' | 'failed' | 'diagnosis_failed' | 'retrying' | 'handler' | 'canceling'
 
 // POST /api/tasks/{id}/move query parameters (no body). `group` present, even "", moves into that group.
 export interface TaskMoveQuery {

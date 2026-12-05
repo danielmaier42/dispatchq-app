@@ -41,6 +41,7 @@ Usage:
                  [--at RFC3339] [--cron EXPR] [--provider ID | --pool ID] [--model M]
                  [--reasoning-effort E] [--parallel] [--skip-permissions]
                  [--notify] [--quiet-history] [--backfill]
+                 [--recoverable] [--max-attempts N] [--after-success JOBID | --on-incident JOBID]
                  (--kind script runs --prompt as a program instead of sending it to a
                  model: no provider, no model, no allowance, never held up by a limit.
                  --source-file keeps the prompt or script in that file and reads it
@@ -58,11 +59,22 @@ Usage:
                  [--parallel=BOOL] [--skip-permissions=BOOL]
                  [--notify=BOOL] [--quiet-history=BOOL] [--backfill=BOOL]
                  [--depends-on JOBID]... [--include-results] [--json]
+                 [--recoverable] [--max-attempts N] [--after-success JOBID | --on-incident JOBID]
                  (queue a follow-up task; settings you do not pass are inherited from
                  the calling task, except the kind: a queued job is an agent job
                  unless --kind script says otherwise. --depends-on waits for jobs that
                  already exist, --include-results puts their answers in front of the
-                 prompt — or on a script's standard input)
+                 prompt — or on a script's standard input. --recoverable keeps a failed
+                 job for retries and an incident instead of giving it up; --after-success
+                 runs once a job succeeded, --on-incident once per incident of a
+                 recoverable job; neither is inherited)
+  dispatchq needs-input --question Q (from inside a run: it cannot go on without this answer)
+  dispatchq step show ID [--json]    (a workflow step: attempts, retry, open incident, waiting jobs)
+  dispatchq step resume ID [--note TEXT]
+                 (close its open incident; it runs again, continuing its session, and
+                 gets TEXT as the answer)
+  dispatchq step cancel ID           (take the step and every job waiting on it out of the queue,
+                 stopping their runs)
   dispatchq publish --file PATH [--title T] [--description D]
                  (publish a file as an artifact; shows up in the Artifacts view)
   dispatchq artifacts list [--json] [--origin ID] [--since TS]
@@ -154,6 +166,10 @@ func run(args []string) error {
 		return cmdPublish(st, rest)
 	case "notify":
 		return cmdNotify(st, rest)
+	case "needs-input":
+		return cmdNeedsInput(st, rest)
+	case "step":
+		return cmdStep(st, rest)
 	case "artifacts":
 		return cmdArtifacts(st, rest)
 	case "export":
@@ -254,8 +270,10 @@ func cmdAdd(st *store.Store, args []string) error {
 		at      = fs.String("at", "", "RFC3339 time for --trigger fixed")
 		cronArg = fs.String("cron", "", "crontab expression for --trigger cron")
 		s       taskSettings
+		wf      workflowOpts
 	)
 	s.register(fs, "off")
+	wf.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -269,6 +287,7 @@ func cmdAdd(st *store.Store, args []string) error {
 		Parallel: s.parallel, NotifyOnResult: s.notify,
 		QuietHistory: s.quietHistory, Backfill: s.backfill, Permissions: task.PermissionsFor(s.skipPerms),
 	}
+	wf.apply(&t)
 	if t.Name == "" {
 		t.Name = t.ID
 	}
@@ -351,6 +370,7 @@ type queueOpts struct {
 	dependsOn      jobList // --depends-on, repeatable
 	includeResults bool    // --include-results
 	asJSON         bool    // --json
+	workflow       workflowOpts
 
 	// Per-call overrides of the inherited settings, the same flags `add` and
 	// `edit` take; set records which of them were passed.
@@ -393,6 +413,7 @@ func parseQueueOpts(args []string) (queueOpts, error) {
 	fs.Var(&o.dependsOn, "depends-on", "job id this task waits for; repeat for several")
 	fs.BoolVar(&o.includeResults, "include-results", false, "put what those jobs answered in front of this prompt")
 	fs.BoolVar(&o.asJSON, "json", false, "print the new job as JSON instead of a sentence")
+	o.workflow.register(fs)
 	o.register(fs, "inherited")
 	if err := fs.Parse(args); err != nil {
 		return queueOpts{}, err
@@ -462,10 +483,17 @@ func printQueued(t task.Task, asJSON bool) error {
 		WorkflowID string   `json:"workflow_id,omitempty"`
 		ParentRun  string   `json:"parent_run,omitempty"`
 		DependsOn  []string `json:"depends_on,omitempty"`
+		// Recoverable, AfterSuccess and OnIncident echo the job's place in an
+		// outcome-dependent workflow.
+		Recoverable  bool   `json:"recoverable,omitempty"`
+		MaxAttempts  int    `json:"max_attempts,omitempty"`
+		AfterSuccess string `json:"after_success,omitempty"`
+		OnIncident   string `json:"on_incident,omitempty"`
 	}{
 		JobID: t.ID, Name: t.Name, Provider: t.Provider, Pool: t.Pool, Model: t.Model,
 		When: queueWhen(t), WorkflowID: t.WorkflowID, ParentRun: t.ParentRun,
-		DependsOn: t.DependsOn,
+		DependsOn: t.DependsOn, Recoverable: t.Recoverable, MaxAttempts: t.MaxAttempts,
+		AfterSuccess: t.AfterSuccess, OnIncident: t.OnIncident,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode the queued job: %w", err)
@@ -514,6 +542,7 @@ func buildQueuedTask(parentJSON, id string, o queueOpts, now time.Time) (task.Ta
 	// would make every job in a chain wait for what the first one waited for.
 	t.DependsOn = o.dependsOn
 	t.IncludeResults = o.includeResults
+	o.workflow.apply(&t)
 	// A job queued by a run belongs to that run's workflow, and records which
 	// run queued it. Run standalone, both are empty and the run it produces
 	// starts a workflow of its own.

@@ -35,7 +35,7 @@ func Due(t task.Task, in Inputs) (bool, error) {
 	// A job that waits for others is not due, whatever its trigger says. The
 	// trigger decides the earliest it may start; the dependencies decide whether
 	// its input exists yet.
-	if len(t.DependsOn) > 0 && !in.DependenciesMet {
+	if (len(t.DependsOn) > 0 || t.AfterSuccess != "") && !in.DependenciesMet {
 		return false, nil
 	}
 

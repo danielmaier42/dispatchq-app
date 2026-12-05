@@ -26,6 +26,7 @@ var dispatchers = map[string][]string{
 	"cmdPool":      {"pool"},
 	"cmdArtifacts": {"artifacts"},
 	"cmdUpdate":    {"update"},
+	"cmdStep":      {"step"},
 }
 
 // aliases are words the parser accepts for a command the reference names

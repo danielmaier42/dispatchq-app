@@ -172,10 +172,21 @@ Rules that make this work:
 
 None of this applies to work that simply has several steps. "Run A, then B, then consolidate" is one job doing three things. Fan out only when the parts genuinely need different providers, or genuinely run independently.`
 
+// needsInputSystemPrompt is appended to every run's system prompt: the one way
+// a headless run may stop on a question instead of deciding, for a step that
+// genuinely cannot go on without someone.
+const needsInputSystemPrompt = `
+
+If the task cannot be completed without information or a decision only a person can supply — not something you can look up, retry or reasonably decide yourself — record the question and end the run:
+
+  "${DISPATCHQ_BIN:-dispatchq}" needs-input --question "<one concrete question>"
+
+Then stop, naming the question and what you already did in your final message. The run counts as not done. A job set up as a recoverable workflow step waits for the answer and continues this session once it is resumed; a job that handles its incidents is started to ask the operator. Never use it for a transient error, a rate limit or a decision you can make.`
+
 // builtinSystemPrompt is dispatchq's own guidance, always prepended to a run: how
 // a headless run ends, then the self-queue instructions, then artifact
-// publishing, then notifications.
-const builtinSystemPrompt = headlessSystemPrompt + selfQueueSystemPrompt + workflowSystemPrompt + artifactSystemPrompt + notifySystemPrompt
+// publishing, then notifications, then how to stop on a question.
+const builtinSystemPrompt = headlessSystemPrompt + selfQueueSystemPrompt + workflowSystemPrompt + artifactSystemPrompt + notifySystemPrompt + needsInputSystemPrompt
 
 // systemPrompt combines the built-in prompt (always first) with the operator's
 // optional custom system prompt (last, introduced by customSystemPromptIntro). A
@@ -320,6 +331,9 @@ type Request struct {
 	// jobs it waited for, when it asked for them. An agent job takes its prompt
 	// from the adapter's invocation instead, and ignores this.
 	Stdin string
+	// Env is added to the run's environment: what a workflow step or an
+	// incident handler is told about its attempt and incident.
+	Env []string
 	// IdleTimeout kills the run if it produces no output for this long — a
 	// hung/deadlocked process. Zero disables the watchdog.
 	IdleTimeout time.Duration
@@ -431,6 +445,7 @@ func (e *Executor) runVars(req Request) []string {
 	if req.WorkflowID != "" {
 		env = append(env, EnvWorkflowID+"="+req.WorkflowID)
 	}
+	env = append(env, req.Env...)
 	return env
 }
 

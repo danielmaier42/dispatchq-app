@@ -117,6 +117,72 @@ func TestCollectorClassifiesEveryOutcome(t *testing.T) {
 			wantMessage: "sandbox denied the write",
 		},
 		{
+			name: "a denied tool call fails a run the harness called a success",
+			events: []Event{
+				{Type: EventToolDenied, Detail: "Bash"},
+				{Type: EventToolDenied, Detail: "Write"},
+				{Type: EventToolDenied, Detail: "Bash"},
+				{Type: EventCompleted, FinalOutput: "The job did not run: permission denied."},
+			},
+			wantStatus: store.StatusFailed,
+			wantMessage: "Fake Provider denied 3 tool calls (Bash, Write) that needed approval, which nobody can give " +
+				"in an unattended run, so the job could not do its work. Turn on \"Skip permission prompts\" " +
+				"for the job, or allow these tools in Fake Provider's own settings.",
+		},
+		{
+			name:       "a single denied call is named in the singular",
+			events:     []Event{{Type: EventToolDenied, Detail: "Edit"}, {Type: EventCompleted}},
+			wantStatus: store.StatusFailed,
+			wantMessage: "Fake Provider denied 1 tool call (Edit) that needed approval, which nobody can give " +
+				"in an unattended run, so the job could not do its work. Turn on \"Skip permission prompts\" " +
+				"for the job, or allow these tools in Fake Provider's own settings.",
+		},
+		{
+			name: "a failure with a reason of its own keeps that reason over a denied call",
+			events: []Event{
+				{Type: EventToolDenied, Detail: "Bash"},
+				{Type: EventFailed, Detail: "sandbox denied the write"},
+			},
+			exitCode:    1,
+			wantStatus:  store.StatusFailed,
+			wantMessage: "sandbox denied the write",
+		},
+		{
+			name:        "an interrupted run says so even after a denied call",
+			events:      []Event{{Type: EventToolDenied, Detail: "Bash"}},
+			exitCode:    -1,
+			wantStatus:  store.StatusFailed,
+			wantMessage: "run was interrupted before completing (the process was terminated — e.g. the daemon stopped)",
+		},
+		{
+			name:       "a failed exit without a reason is explained by the denied call",
+			events:     []Event{{Type: EventToolDenied, Detail: "Bash"}},
+			exitCode:   1,
+			wantStatus: store.StatusFailed,
+			wantMessage: "Fake Provider denied 1 tool call (Bash) that needed approval, which nobody can give " +
+				"in an unattended run, so the job could not do its work. Turn on \"Skip permission prompts\" " +
+				"for the job, or allow these tools in Fake Provider's own settings.",
+		},
+		{
+			name: "a rate limit still outranks a denied call, because the run resumes",
+			events: []Event{
+				{Type: EventToolDenied, Detail: "Bash"},
+				{Type: EventRateLimited},
+				{Type: EventCompleted, IsError: true},
+			},
+			exitCode:   1,
+			wantStatus: store.StatusRateLimited,
+		},
+		{
+			name: "an authentication problem outranks a denied call",
+			events: []Event{
+				{Type: EventToolDenied, Detail: "Bash"},
+				{Type: EventAuthFailed},
+			},
+			exitCode:   1,
+			wantStatus: store.StatusAuthError,
+		},
+		{
 			name: "an explicit failure does not override a result that succeeded",
 			events: []Event{
 				{Type: EventCompleted, FinalOutput: "OK"},

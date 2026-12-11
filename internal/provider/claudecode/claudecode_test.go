@@ -409,6 +409,83 @@ func TestParserRemembersTheResetTimeAcrossLines(t *testing.T) {
 	}
 }
 
+func TestParserReportsEachDeniedToolCallOnce(t *testing.T) {
+	// The shape of a headless run in permission mode "default": the CLI
+	// refuses every call that needs approval, names each one as it happens,
+	// and again in the result's summary, which it still calls a success.
+	p := New().NewParser()
+	lines := []string{
+		`{"type":"system","subtype":"init","session_id":"sid","permissionMode":"default"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","decision_reason":"This command requires approval"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"Write","tool_use_id":"toolu_2","parent_tool_use_id":"toolu_9"}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"The job did not run.","permission_denials":[` +
+			`{"tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"dcw path"}},` +
+			`{"tool_name":"Write","tool_use_id":"toolu_2"},` +
+			`{"tool_name":"Bash","tool_use_id":"toolu_3"}]}`,
+	}
+	var denied []string
+	completed := false
+	for _, line := range lines {
+		for _, ev := range p.Parse([]byte(line)) {
+			switch ev.Type {
+			case provider.EventToolDenied:
+				denied = append(denied, ev.Detail)
+			case provider.EventCompleted:
+				completed = true
+			}
+		}
+	}
+	if want := []string{"Bash", "Write", "Bash"}; !slices.Equal(denied, want) {
+		t.Fatalf("denied = %v, want %v", denied, want)
+	}
+	if !completed {
+		t.Fatal("the result must still complete the run")
+	}
+}
+
+func TestParserIgnoresDenialsWhenPromptsAreSkipped(t *testing.T) {
+	// With prompts skipped, a denial comes from a deny rule the operator set
+	// on purpose; the run is not missing an approval.
+	p := New().NewParser()
+	lines := []string{
+		`{"type":"system","subtype":"init","session_id":"sid","permissionMode":"bypassPermissions"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1"}`,
+		`{"type":"result","subtype":"success","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_1"}]}`,
+	}
+	for _, line := range lines {
+		for _, ev := range p.Parse([]byte(line)) {
+			if ev.Type == provider.EventToolDenied {
+				t.Fatalf("a bypassed run reported a denial: %+v", ev)
+			}
+		}
+	}
+}
+
+func TestParserIgnoresRefusalsTheOperatorConfigured(t *testing.T) {
+	// A deny rule, a refusing mode or a hook is the operator's decision, and an
+	// interactive-only tool is refused in every headless run. The result's
+	// summary repeats those calls without a reason and must not count them.
+	p := New().NewParser()
+	lines := []string{
+		`{"type":"system","subtype":"init","session_id":"sid","permissionMode":"default"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"WebFetch","tool_use_id":"toolu_1","decision_reason_type":"rule"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_2","decision_reason_type":"hook"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"Edit","tool_use_id":"toolu_3","decision_reason_type":"mode"}`,
+		`{"type":"system","subtype":"permission_denied","tool_name":"AskUserQuestion","tool_use_id":"toolu_4"}`,
+		`{"type":"result","subtype":"success","permission_denials":[` +
+			`{"tool_name":"WebFetch","tool_use_id":"toolu_1"},{"tool_name":"Bash","tool_use_id":"toolu_2"},` +
+			`{"tool_name":"Edit","tool_use_id":"toolu_3"},{"tool_name":"AskUserQuestion","tool_use_id":"toolu_4"},` +
+			`{"tool_name":"ExitPlanMode","tool_use_id":"toolu_5"}]}`,
+	}
+	for _, line := range lines {
+		for _, ev := range p.Parse([]byte(line)) {
+			if ev.Type == provider.EventToolDenied {
+				t.Fatalf("a configured or interactive-only refusal was reported: %+v", ev)
+			}
+		}
+	}
+}
+
 func TestParserIsPerRun(t *testing.T) {
 	// Two runs must not share remembered rate-limit timing.
 	a := New()

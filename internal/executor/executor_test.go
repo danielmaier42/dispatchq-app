@@ -306,6 +306,25 @@ func TestRunUsesTheInstanceBinary(t *testing.T) {
 	}
 }
 
+func TestRunWhoseToolCallsWereDeniedFails(t *testing.T) {
+	// A headless run in permission mode "default" cannot get any approval. The
+	// CLI still ends with a success result and exit 0, after the agent
+	// explained that it could not do the job; that must not count as a success.
+	out := `{"type":"system","subtype":"init","session_id":"real-sid","permissionMode":"default"}
+{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","decision_reason":"This command requires approval"}
+{"type":"result","subtype":"success","is_error":false,"result":"The job did not run: Bash needed approval.","session_id":"real-sid","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_1"},{"tool_name":"Write","tool_use_id":"toolu_2"}]}`
+	res := runFake(t, out, 0)
+	if res.Status != store.StatusFailed {
+		t.Fatalf("status = %q, want failed", res.Status)
+	}
+	if !strings.Contains(res.Message, "denied 2 tool calls (Bash, Write)") {
+		t.Fatalf("message %q should name the denied calls", res.Message)
+	}
+	if res.FinalOutput != "The job did not run: Bash needed approval." {
+		t.Fatalf("final output = %q, want the agent's own explanation kept", res.FinalOutput)
+	}
+}
+
 func TestRunDeliversEffortToClaudeBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake shell binary is POSIX-only")

@@ -1860,6 +1860,12 @@ silent.
   task (`--skip-permissions=true` on `dispatchq edit` or `queue`), or make it a
   script job. The assistant's proposal card shows which permissions a new agent
   job gets.
+- A Claude Code run that had any tool call refused this way ends as `failed`,
+  even when Claude Code itself reports a success, and its error names how many
+  calls were denied and which tools they used. A refusal you configured (a deny
+  rule, a hook, a mode that refuses instead of asking), any refusal under **Skip
+  permission prompts**, and a refused interactive-only tool such as
+  `AskUserQuestion` do not fail the run.
 
 ## Script jobs
 
@@ -2443,6 +2449,9 @@ that.
   `rate_limited_waiting` (shown as *rescheduled* while its session is still
   queued to continue), `auth_error`, `canceled` (stopped by the user — either the
   running process or a scheduled resume).
+  A run counts as `failed` when the harness refused one of its tool calls for
+  want of an approval: nobody can approve a prompt in an unattended run, so the
+  agent could not do its work even if the harness calls the result a success.
 
 ## When DispatchQ notifies
 

@@ -160,6 +160,23 @@ type parser struct {
 	// block names an account block — an organisation that disallows the
 	// subscription, or a credit balance that is used up — once one was seen.
 	block provider.Block
+	// bypass is set once the run's init says permission prompts are skipped.
+	// A denial then comes from a deny rule the operator set on purpose, not
+	// from a prompt nobody could answer.
+	bypass bool
+	// denied holds the tool calls already reported as denied. The CLI names
+	// each one twice: as it happens, and again in the result's summary.
+	denied map[string]bool
+}
+
+// bypassPermissionMode is the permission mode the CLI reports in its init
+// event when it runs with --dangerously-skip-permissions.
+const bypassPermissionMode = "bypassPermissions"
+
+// permissionDenial is one entry of the result's permission_denials summary.
+type permissionDenial struct {
+	ToolName  string `json:"tool_name"`
+	ToolUseID string `json:"tool_use_id"`
 }
 
 // The CLI's own names for the organisation block: the account is logged in, but
@@ -223,6 +240,15 @@ type streamEvent struct {
 	DurationMS      int64          `json:"duration_ms"`
 	Usage           *usageTokens   `json:"usage"`
 	RateLimitInfo   *rateLimitInfo `json:"rate_limit_info"`
+	// PermissionMode is how the init event says permission prompts are handled.
+	PermissionMode string `json:"permissionMode"`
+	// ToolName and ToolUseID name the call a permission_denied event refused.
+	ToolName  string `json:"tool_name"`
+	ToolUseID string `json:"tool_use_id"`
+	// DecisionReasonType says why a permission_denied event refused the call.
+	DecisionReasonType string `json:"decision_reason_type"`
+	// PermissionDenials is the result's summary of every refused call.
+	PermissionDenials []permissionDenial `json:"permission_denials"`
 }
 
 // rateLimitInfo is the payload of a `rate_limit_event`. ResetsAt is the
@@ -318,6 +344,7 @@ func (p *parser) events(ev streamEvent) []provider.Event {
 		}
 		out = append(out, pause)
 	}
+	out = append(out, p.denials(ev)...)
 	if ev.Type == "result" && ev.ParentToolUseID == "" && ev.AgentID == "" {
 		m := &provider.Metrics{CostUSD: ev.TotalCostUSD, NumTurns: ev.NumTurns, DurationMS: ev.DurationMS}
 		if ev.Usage != nil {
@@ -333,6 +360,61 @@ func (p *parser) events(ev streamEvent) []provider.Event {
 	}
 	return out
 }
+
+// denials reports the tool calls this line says were refused for want of an
+// approval. The CLI runs headless, so a permission prompt is answered with a
+// denial; a subagent's denied call counts as much as the run's own, since the
+// work it stood for did not happen either. Each call is reported once, whether
+// the live event, the result's summary, or both name it.
+//
+// Not every refusal is a missing approval. A deny rule, a hook or a mode that
+// denies instead of asking is the operator's own decision, and a tool that
+// only works with a person at the keyboard is refused in every headless run;
+// neither means the job lacks a permission it should have.
+func (p *parser) denials(ev streamEvent) []provider.Event {
+	if ev.Type == "system" && ev.Subtype == "init" && ev.ParentToolUseID == "" && ev.AgentID == "" {
+		p.bypass = ev.PermissionMode == bypassPermissionMode
+	}
+	if p.bypass {
+		return nil
+	}
+	var calls []permissionDenial
+	switch {
+	case ev.Type == "system" && ev.Subtype == "permission_denied":
+		calls = []permissionDenial{{ToolName: ev.ToolName, ToolUseID: ev.ToolUseID}}
+	case ev.Type == "result":
+		calls = ev.PermissionDenials
+	}
+	var out []provider.Event
+	for _, call := range calls {
+		if call.ToolUseID != "" {
+			if p.denied[call.ToolUseID] {
+				continue
+			}
+			if p.denied == nil {
+				p.denied = map[string]bool{}
+			}
+			// Remembered even when it does not count, so the result's
+			// summary, which gives no reason, cannot count it after all.
+			p.denied[call.ToolUseID] = true
+		}
+		if deliberateDenial[ev.DecisionReasonType] || interactiveOnlyTools[call.ToolName] {
+			continue
+		}
+		out = append(out, provider.Event{Type: provider.EventToolDenied, Detail: call.ToolName})
+	}
+	return out
+}
+
+// deliberateDenial holds the reasons the CLI gives for a refusal the operator
+// configured: a deny rule, a permission mode that refuses instead of asking,
+// and a hook.
+var deliberateDenial = map[string]bool{"rule": true, "mode": true, "hook": true}
+
+// interactiveOnlyTools are refused in every headless run, because they wait for
+// a person in the terminal. An agent that calls one carries on without it, and
+// no permission setting would let it through.
+var interactiveOnlyTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
 
 func (p *parser) isRateLimited(ev streamEvent) bool {
 	if ev.Error == "rate_limit" {

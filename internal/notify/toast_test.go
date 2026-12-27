@@ -166,7 +166,7 @@ func TestToastTruncatesLongText(t *testing.T) {
 	}
 	// Worst case: every character escaped to an entity.
 	worst := strings.Repeat("&", toastTitleMax+toastMessageMax)
-	cmd := encodeUTF16Base64(toastScript(WindowsAppID, toastXML(Notification{Title: worst, Message: worst})))
+	cmd := encodeUTF16Base64(toastScript(WindowsAppID, toastXML(Notification{Title: worst, Message: worst}), PriorityHigh))
 	if len(cmd) > 30000 {
 		t.Errorf("encoded command is %d characters, too close to the 32767 limit", len(cmd))
 	}

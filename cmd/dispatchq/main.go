@@ -81,8 +81,11 @@ Usage:
                  (published artifacts, oldest first; unread marked *. --origin keeps one
                  parent job's, --since those published after an RFC3339 time or within
                  a duration such as 24h. --json adds the path of each stored file)
-  dispatchq notify --title T --message M [--url U]
-                 (send a notification over the configured channels, no artifact)
+  dispatchq notify --title T --message M [--url U] [--prio low|normal|high|urgent]
+                 (send a notification over the configured channels, no artifact.
+                 --prio says how urgent it is: low arrives without a sound, high
+                 breaks through quiet hours, urgent repeats on Pushover until
+                 acknowledged)
   dispatchq export ID [--out PATH] [--force]
                  (write the task to a shareable .dispatchq file; default ./ID.dispatchq)
   dispatchq import PATH [--id ID] [--provider ID] [--model NAME]  (add the task from a .dispatchq file)

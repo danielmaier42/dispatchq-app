@@ -18,6 +18,8 @@ type Notification struct {
 	Message string `json:"message"`
 	// URL is an optional link the notification points at (opened on click).
 	URL string `json:"url,omitempty"`
+	// Priority is how urgent it is (a notify.Priority); empty is normal.
+	Priority string `json:"prio,omitempty"`
 	// TaskID/TaskName/RunID attribute the notification to the run that sent it
 	// (empty when sent outside a run, e.g. manually).
 	TaskID   string `json:"task_id,omitempty"`

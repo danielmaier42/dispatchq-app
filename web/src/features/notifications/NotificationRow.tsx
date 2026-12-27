@@ -10,6 +10,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react'
+import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {Tooltip} from '@/components/ui/tooltip'
 import {fullTime, relTime} from '@/lib/format'
@@ -39,7 +40,8 @@ function openNotification(n: AppNotification) {
 
 // One notification as one row: the kind's icon with the unread dot on its
 // corner, the title with the message under it (the title keeps its width and
-// the task name beside it gives way first), when it was sent and where a click leads; the
+// the task name beside it gives way first) and a badge when it was sent at high
+// or urgent priority, when it was sent and where a click leads; the
 // mark-read eye shows while the pointer or focus is on the row. The whole row
 // opens the notification through a stretched button under the title, so the
 // row holds no button inside a button and the eye stays its own target. The
@@ -87,6 +89,8 @@ export function NotificationRow({n}: {n: AppNotification}) {
           >
             {shortTitle(n.title)}
           </button>
+          {n.prio === 'urgent' && <Badge tone="danger">Urgent</Badge>}
+          {n.prio === 'high' && <Badge tone="warning">High</Badge>}
           {n.task_name && (
             <span className="min-w-0 shrink truncate text-[12px] text-subtle-foreground">{n.task_name}</span>
           )}

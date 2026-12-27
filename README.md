@@ -452,7 +452,7 @@ explains it.
   Artifacts view with an in-app viewer for HTML, PDF, images, Markdown and text. See
   [Letting a task publish artifacts](#letting-a-task-publish-artifacts).
 - **Own notifications.** A run sends a message with `dispatchq notify`,
-  optionally with a link that opens on click. See
+  optionally with a link that opens on click and a priority from low to urgent. See
   [Letting a task send a notification](#letting-a-task-send-a-notification).
 - **Quiet history** for frequent watchers: successful runs stay out of the Log
   (two days on hand behind **Show hidden runs**), failures show as usual. See
@@ -863,7 +863,7 @@ in the list, and leaving Settings keeps the draft for the session.
 | | | Notify about new artifacts | On by default; the same switch sits as **Notify me** in the Artifacts toolbar. Off: a published artifact still lands in Artifacts, but raises no notification on any channel and no entry in Notifications. Switching it back on does not announce what was published in the meantime. |
 | | Pushover | Send to Pushover | Toggle plus API token and user key for phone push. A stored secret shows as *set*, with **Replace** and **Remove**; it is never shown again. |
 | | ntfy | Send to ntfy | Toggle, server (empty = ntfy.sh), topic, and an optional access token for a protected topic. |
-| | Webhook | Post to a webhook | Toggle, endpoint URL, and a JSON body template using `{{title}}`, `{{message}}`, `{{url}}` (empty = DispatchQ's own body). |
+| | Webhook | Post to a webhook | Toggle, endpoint URL, and a JSON body template using `{{title}}`, `{{message}}`, `{{url}}`, `{{prio}}` (empty = DispatchQ's own body). |
 | **Providers** | Backfill threshold | Slider | Below the providers: the urgency above which [backfill tasks](#backfill-tasks) run, with each provider's urgency next to it. Applies on release. |
 | | One card per provider | Its settings | Name and type, a health dot with **Check**, its current limits (the same bars as the Dashboard, when the harness reports any), the binary and configuration directory in use, the names of its environment variables, the default model, and the provider that takes over when the limit is reached (and the model it uses). The switch turns it on or off at once; **Edit** opens a dialog that saves that provider alone; **Make default** and **Remove** sit in its **…** menu. See [Providers](#providers). |
 | | | **Add provider** | Asks for an id, a type, a name and optionally a configuration directory. |
@@ -1291,7 +1291,7 @@ dispatchq step resume ID [--note TEXT]           # close its incident; it runs a
 dispatchq step cancel ID                         # take the step and every job waiting on it out of the queue
 dispatchq publish --file PATH [--title T] [--description D]   # publish a file as an artifact
 dispatchq artifacts list [--json] [--origin ID] [--since TS]   # published artifacts, oldest first; TS is RFC3339 or a duration like 24h
-dispatchq notify --title T --message M [--url U]  # send a notification, no artifact
+dispatchq notify --title T --message M [--url U] [--prio low|normal|high|urgent]   # send a notification, no artifact
 dispatchq export ID [--out PATH] [--force]       # write the task to a .dispatchq file
 dispatchq import PATH [--id ID] [--provider ID] [--model NAME]   # add the task from a .dispatchq file
 dispatchq rm ID
@@ -1844,6 +1844,9 @@ silent.
 - `--url` is optional and must be an absolute `http` or `https` URL. Clicking
   the macOS notification opens it; Pushover and ntfy show it as the message's
   link, and the webhook fills it into `{{url}}` if the template uses it.
+- `--prio` is optional and says how urgent the notification is: `low`, `normal`
+  (the default), `high` or `urgent`. See
+  [How urgent a notification is](#how-urgent-a-notification-is).
 - The CLI hands the notification to the daemon, which sends it on its next tick
   (a few seconds). Exit code 0 means it was queued, not that a channel accepted
   it. A channel that fails is tried again like any notification (see
@@ -2462,6 +2465,9 @@ webhook) and to the **Notifications** view. What is announced, and how often:
 | A workflow step opens an incident | Not announced when a diagnosis job takes it (that job asks you). Without one, once per incident, with the reason and the `dispatchq step resume` command. | Normal |
 | The diagnosis of an incident fails | Like a failed run, titled *diagnosis of … failed*, naming what is still open. | Normal |
 
+Everything DispatchQ announces by itself is sent at normal priority. Only a
+notification sent with `dispatchq notify --prio` is more or less urgent.
+
 The failure streaks are kept in `failing.json`, so a restart neither announces
 a streak again nor forgets to say it ended. Pause announcements are kept in
 memory: after a restart a long pause can be announced once more.
@@ -2494,6 +2500,27 @@ dropped. The Notifications view has every notification either way. When
 disk, a system out of file handles), it goes to the channels the settings read
 last name, not to the desktop alone, and nothing queued is dropped as switched
 off; the daemon log says so.
+
+### How urgent a notification is
+
+`dispatchq notify --prio LEVEL` is turned into what each channel offers:
+
+| | `low` | `normal` | `high` | `urgent` |
+|---|---|---|---|---|
+| Pushover | No sound or vibration (priority -1) | Default | Breaks through quiet hours (1) | Repeats every 2 minutes for up to an hour until you acknowledge it (2) |
+| ntfy | No sound or vibration (2) | Default | High (4) | Max (5) |
+| macOS | Notification Center only, no banner or sound | Default | Title starts with ❗ | Title starts with 🚨 |
+| Windows | Notification center only, no toast | Default | Title starts with ❗; an *important* notification, which you can allow through Do not disturb | Same, with 🚨 |
+| Webhook | `low` in `{{prio}}` | `normal` in `{{prio}}` | `high` in `{{prio}}` | `urgent` in `{{prio}}` |
+
+- A webhook template without `{{prio}}` gets the title marked with ❗ or 🚨
+  instead, so a Slack or Discord message shows the priority without a change to
+  the template.
+- On macOS a high or urgent notification does not break through a Focus: macOS
+  allows that only to apps signed with an Apple developer certificate, which the
+  released DispatchQ is not. To let its notifications through, add DispatchQ to
+  the allowed apps of that Focus in System Settings.
+- The **Notifications** view shows a badge on high and urgent notifications.
 
 ## Data on disk
 

@@ -76,6 +76,9 @@ func TestSystemPromptIsAppendedAsOneValue(t *testing.T) {
 	if !strings.Contains(builtinSystemPrompt, "notify --title") {
 		t.Fatal("built-in prompt must document the `notify --title` command")
 	}
+	if !strings.Contains(notifySystemPrompt, "--prio low|high|urgent") {
+		t.Fatal("notify prompt must document the --prio flag")
+	}
 }
 
 func TestBuiltinSystemPromptFramesTheHeadlessRun(t *testing.T) {

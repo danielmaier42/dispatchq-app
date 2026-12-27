@@ -63,11 +63,14 @@ func (t Ntfy) Deliver(ctx context.Context, n Notification) (string, error) {
 		Title   string `json:"title"`
 		Message string `json:"message"`
 		Click   string `json:"click,omitempty"`
+		// Priority is 1 to 5; absent is ntfy's default, 3.
+		Priority int `json:"priority,omitempty"`
 	}{
-		Topic:   strings.TrimSpace(t.Topic),
-		Title:   n.Title,
-		Message: n.Message,
-		Click:   n.URL,
+		Topic:    strings.TrimSpace(t.Topic),
+		Title:    n.Title,
+		Message:  n.Message,
+		Click:    n.URL,
+		Priority: ntfyPriority(n.Priority),
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -79,6 +82,20 @@ func (t Ntfy) Deliver(ctx context.Context, n Notification) (string, error) {
 	}
 	reply, err := post(ctx, t.Client, "ntfy", endpoint, "application/json", string(body), header)
 	return receiptField(reply, "id"), err
+}
+
+// ntfyPriority is p on ntfy's scale, 0 for the default.
+func ntfyPriority(p Priority) int {
+	switch p {
+	case PriorityLow:
+		return 2
+	case PriorityHigh:
+		return 4
+	case PriorityUrgent:
+		return 5
+	default:
+		return 0
+	}
 }
 
 // NtfyEndpoint normalizes a configured server into the URL messages are posted

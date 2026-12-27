@@ -207,8 +207,8 @@ func TestRecoverKeepsTheResolvedModel(t *testing.T) {
 	}
 	procs.exit(41315)
 	e.WaitIdle()
-	if got := latestRun(t, st, "run-1").Provider.ReportedModel; got != "full-model-id" {
-		t.Fatalf("reported model = %q, want the resolved id", got)
+	if got := latestRun(t, st, "run-1").Provider.ResolvedModel; got != "full-model-id" {
+		t.Fatalf("resolved model = %q, want the resolved id", got)
 	}
 }
 

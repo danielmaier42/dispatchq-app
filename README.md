@@ -931,7 +931,13 @@ default model, *Model there* of a fallback, a task on a pool, and the prompt
 review and assistant models in Settings. The model lists in the app offer it as
 *Sol (latest)*. The setting keeps the alias; it is resolved again at the start
 of every run, so a recurring task moves to a new release once the Codex CLI
-that knows it is installed. The Log and Usage show the full id that ran.
+that knows it is installed. Models the CLI marks as hidden are left out: an
+alias never stands for one, though its full id still works. The Log and Usage
+show the full id that ran.
+
+A session that continues, after a rate limit, a restart of DispatchQ or as the
+next attempt of a workflow step, keeps the model it started with even when a
+newer one has come out since. Giving the task another model overrides that.
 
 If the CLI cannot be asked for its catalog, the last one it gave since the
 daemon started is used, else a list built into DispatchQ. An alias that matches

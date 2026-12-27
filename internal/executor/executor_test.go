@@ -361,8 +361,8 @@ func TestRunResolvesAModelAlias(t *testing.T) {
 			if res.FinalOutput != "ran "+tc.ran {
 				t.Errorf("codex %s, want %s", res.FinalOutput, tc.ran)
 			}
-			if res.Model != tc.recorded || started != tc.recorded {
-				t.Errorf("recorded %q (at start %q), want %q", res.Model, started, tc.recorded)
+			if started != tc.recorded {
+				t.Errorf("reported %q at the start, want %q", started, tc.recorded)
 			}
 		})
 	}

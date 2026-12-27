@@ -97,6 +97,7 @@ type modelCatalog struct {
 	Models []struct {
 		Slug        string `json:"slug"`
 		DisplayName string `json:"display_name"`
+		Visibility  string `json:"visibility"`
 	} `json:"models"`
 }
 
@@ -133,7 +134,7 @@ func (a *Adapter) discover(ctx context.Context, inst provider.Instance, h provid
 			if label == "" {
 				label = m.Slug
 			}
-			models = append(models, provider.Model{ID: m.Slug, Label: label})
+			models = append(models, provider.Model{ID: m.Slug, Label: label, Hidden: m.Visibility == "hide"})
 		}
 		if len(models) == 0 {
 			return bundledModels, false

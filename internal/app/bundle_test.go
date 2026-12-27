@@ -140,7 +140,7 @@ func TestImportTaskStartsFromCleanState(t *testing.T) {
 	if err := s.UpdateState(func(st *store.State) error {
 		st.MarkCompletedOnce("nightly")
 		st.RecordStart("nightly", stale)
-		st.SetPendingResume("nightly", "sess", "claude")
+		st.SetPendingResume("nightly", "sess", "claude", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

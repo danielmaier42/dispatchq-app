@@ -572,7 +572,7 @@ func TestListTasksMarksOneShotThatAlreadyRan(t *testing.T) {
 	if err := st.UpdateState(func(s *store.State) error {
 		s.MarkCompletedOnce("ran")
 		s.MarkCompletedOnce("waiting")
-		s.SetPendingResume("waiting", "sess", "")
+		s.SetPendingResume("waiting", "sess", "", store.SessionModel{})
 		s.MarkCompletedOnce("watch")
 		return nil
 	}); err != nil {
@@ -1455,7 +1455,7 @@ func TestRunsReportPendingResume(t *testing.T) {
 		}
 	}
 	if err := st.UpdateState(func(s *store.State) error {
-		s.SetPendingResume("a", "sess-1", "claude")
+		s.SetPendingResume("a", "sess-1", "claude", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatalf("UpdateState: %v", err)
@@ -1510,7 +1510,7 @@ func TestTasksReportWaitingForLimit(t *testing.T) {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 	if err := st.UpdateState(func(s *store.State) error {
-		s.SetPendingResume("a", "sess-1", "claude")
+		s.SetPendingResume("a", "sess-1", "claude", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatalf("UpdateState: %v", err)

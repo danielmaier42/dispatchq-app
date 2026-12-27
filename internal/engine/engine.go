@@ -456,10 +456,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 
 	history := e.historyOnce()
 	for i, s := range starts {
-		sessionID, resume, dropped := e.sessionFor(s.task, st, s.resolved.Instance.ID)
-		notes := runNotes(s.resolved, dropped)
-		step := stepRunFor(s.task, st, cfg.Tasks, history, resume.continuesSession())
-		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, step, sessionID, resume, notes, now); err != nil {
+		sess := e.sessionFor(s.task, st, s.resolved)
+		notes := runNotes(s.resolved, sess.dropped)
+		step := stepRunFor(s.task, st, cfg.Tasks, history, sess.resume.continuesSession())
+		if err := e.launchTask(s.task, cfg.Settings, s.resolved, s.deps, step, sess, notes, now); err != nil {
 			// This start and the ones after it never happen; what the state
 			// update above wrote for them is taken back.
 			for _, rest := range starts[i:] {
@@ -968,10 +968,10 @@ func (e *Engine) runningState() schedule.Running {
 
 // launchTask starts a run for t on the already-resolved execution identity. The
 // caller must hold e.mu, have checked that the provider can run, and have
-// persisted the RecordStart. sessionID/resume come from the caller's snapshot,
+// persisted the RecordStart. sess comes from the caller's snapshot,
 // notes are the remarks that go into the run's log before the harness starts
 // writing (see runNotes).
-func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provider.Resolved, deps []workflow.Dependency, step stepRun, sessionID string, resume resumeMode, notes []string, started time.Time) error {
+func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provider.Resolved, deps []workflow.Dependency, step stepRun, sess session, notes []string, started time.Time) error {
 	runID := e.newRunID()
 
 	logFile, err := os.Create(e.store.LogPath(runID))
@@ -1003,7 +1003,7 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 	rec := store.Run{
 		RunID: runID, TaskID: t.ID, TaskName: t.Name,
 		StartedAt: started, Status: store.StatusRunning,
-		SessionID: sessionID, LogPath: e.store.LogPath(runID),
+		SessionID: sess.id, LogPath: e.store.LogPath(runID),
 		Task:        &snapshot,
 		WorkflowID:  workflowID,
 		ParentRunID: t.ParentRun,
@@ -1011,6 +1011,11 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 		// or removed tomorrow must not change what this run says it ran on.
 		Provider: runProvider(t, resolved),
 		Attempt:  step.attempt,
+	}
+	model := resolved.Model
+	if sess.model != "" {
+		model = sess.model
+		rec.Provider.ResolvedModel = sess.model
 	}
 	// Record the start before marking the task active, so a failure here leaves
 	// no task stuck in the running set (which would block the scheduler). A
@@ -1066,7 +1071,7 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 	// or done half of it; its original prompt is already in the session.
 	// Sending it again would ask for the whole job a second time, so the
 	// continuation asks for what is missing instead.
-	if resume == continueInterrupted && !t.IsScript() {
+	if sess.resume == continueInterrupted && !t.IsScript() {
 		prompted.Prompt = interruptedContinuationPrompt
 		// The job's own text is not sent again, so a source file that has
 		// gone since is no reason to fail the continuation.
@@ -1077,7 +1082,7 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 	// with what happened since; one that starts fresh, and an incident
 	// handler, read it in front of their prompt (a script on standard input).
 	switch {
-	case resume == continueStep && !t.IsScript():
+	case sess.resume == continueStep && !t.IsScript():
 		prompted.Prompt = step.continuation
 		sourceErr = nil
 		writeNote(logFile, fmt.Sprintf("Attempt %d continues the session of the previous attempt.", step.attempt))
@@ -1095,15 +1100,21 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 		Provider:           resolved.Instance,
 		InheritProvider:    inheritedProvider(resolved),
 		RunID:              runID,
-		SessionID:          sessionID,
-		Resume:             resume != startFresh,
-		Model:              resolved.Model,
+		SessionID:          sess.id,
+		Resume:             sess.resume != startFresh,
+		Model:              model,
 		AccessMode:         accessMode(t.Permissions),
 		ReasoningEffort:    t.ReasoningEffort,
 		CustomSystemPrompt: settings.SystemPrompt,
 		IdleTimeout:        settings.IdleTimeout(),
 		Log:                logFile,
-		Started:            func(pid int, model string) { e.recordLive(t, rec, pid, model) },
+		Started: func(pid int, model string) {
+			// Called by the run's own goroutine, which also hands rec to finish.
+			if model != "" {
+				rec.Provider.ResolvedModel = model
+			}
+			e.recordLive(t, rec, pid)
+		},
 	}
 	// Per-run context so a single run can be cancelled from the dashboard
 	// without touching the daemon-wide runCtx (which shutdown owns).
@@ -1364,8 +1375,18 @@ const interruptedContinuationPrompt = "DispatchQ stopped this session before it 
 	"anything you already sent), do not repeat it, finish only what is still missing, " +
 	"and then give your final answer."
 
-// sessionFor returns the session to use, whether it is a resume, and — when a
-// waiting session had to be abandoned — why.
+// session is the conversation a run takes part in.
+type session struct {
+	id     string
+	resume resumeMode
+	// model is the full id a continued session keeps, or "" when the run's
+	// configured model decides (see store.SessionModel).
+	model string
+	// dropped says why a waiting session had to be abandoned, "" when none was.
+	dropped string
+}
+
+// sessionFor returns the session a run of t on res uses.
 //
 // A task waiting after a rate limit continues its own session. It can only do
 // that on the provider that issued it: a session id means nothing to another
@@ -1377,37 +1398,39 @@ const interruptedContinuationPrompt = "DispatchQ stopped this session before it 
 // with it: the work has been done from the start on the other account, and
 // running it a second time when the first provider's window reopens would be
 // worse than losing the conversation.
-func (e *Engine) sessionFor(t task.Task, st *store.State, providerID string) (sessionID string, resume resumeMode, dropped string) {
+func (e *Engine) sessionFor(t task.Task, st *store.State, res provider.Resolved) session {
+	providerID := res.Instance.ID
 	// A script keeps no conversation: there is no session to hand it and none it
 	// could ever be waiting to resume.
 	if t.IsScript() {
-		return "", startFresh, ""
+		return session{}
 	}
 	pending, ok := st.PendingResume(t.ID)
 	if !ok && t.Recoverable {
 		if s, _ := st.Step(t.ID); s.SessionID != "" && (s.Failures > 0 || s.Resolved != nil || s.Incident != nil || s.CutOff) {
 			if s.ProviderID == "" || s.ProviderID == providerID {
-				return s.SessionID, continueStep, ""
+				return session{id: s.SessionID, resume: continueStep, model: s.SessionModel.For(res.Model)}
 			}
-			return e.newSessionID(), startFresh, fmt.Sprintf(
+			return session{id: e.newSessionID(), dropped: fmt.Sprintf(
 				"the previous attempt's session belongs to provider %q and this task now runs on %q, so it starts fresh",
-				s.ProviderID, providerID)
+				s.ProviderID, providerID)}
 		}
 	}
 	switch {
 	case !ok:
-		return e.newSessionID(), startFresh, ""
+		return session{id: e.newSessionID()}
 	case pending.ProviderID == "" || pending.ProviderID == providerID:
 		// No provider recorded means it was written before sessions carried one,
 		// when there was only the one provider to have issued it.
+		out := session{id: pending.SessionID, resume: resumeSession, model: pending.Model.For(res.Model)}
 		if pending.AfterInterrupt {
-			return pending.SessionID, continueInterrupted, ""
+			out.resume = continueInterrupted
 		}
-		return pending.SessionID, resumeSession, ""
+		return out
 	}
-	return e.newSessionID(), startFresh, fmt.Sprintf(
+	return session{id: e.newSessionID(), dropped: fmt.Sprintf(
 		"the interrupted session belongs to provider %q and this task now runs on %q, so it starts fresh",
-		pending.ProviderID, providerID)
+		pending.ProviderID, providerID)}
 }
 
 // finish records a completed run and updates scheduling state. providerID is
@@ -1564,7 +1587,7 @@ func (e *Engine) conclude(t task.Task, providerID string, rec store.Run, res pro
 		// losing it to a write that failed once would start the job over in a
 		// fresh session and do its work a second time.
 		if err := e.store.UpdateStateRetrying(func(st *store.State) error {
-			st.SetPendingResume(t.ID, res.SessionID, providerID)
+			st.SetPendingResume(t.ID, res.SessionID, providerID, rec.Provider.SessionModel())
 			// The work is not done. A one-shot task started by hand after an
 			// earlier run had already marked it done would otherwise never be
 			// due again, so it would neither resume nor move to another provider.
@@ -1693,7 +1716,7 @@ func (e *Engine) resumeAfterInterrupt(t task.Task, rec store.Run, providerID str
 			resumed = p.InterruptedRun == rec.RunID
 			return nil
 		}
-		st.SetInterruptedResume(t.ID, rec.SessionID, providerID, rec.RunID)
+		st.SetInterruptedResume(t.ID, rec.SessionID, providerID, rec.RunID, rec.Provider.SessionModel())
 		st.ClearCompletedOnce(t.ID)
 		resumed = true
 		return nil
@@ -1991,8 +2014,8 @@ func (e *Engine) RunTaskNow(ctx context.Context, taskID string) error {
 		e.mu.Unlock()
 		return fmt.Errorf("task %q is already running", taskID)
 	}
-	sessionID, resume, dropped := e.sessionFor(*target, st, resolved.Instance.ID)
-	notes := runNotes(resolved, dropped)
+	sess := e.sessionFor(*target, st, resolved)
+	notes := runNotes(resolved, sess.dropped)
 	now := e.clock.Now()
 	if err := e.store.UpdateState(func(cur *store.State) error {
 		cur.RecordStart(taskID, now)
@@ -2003,8 +2026,8 @@ func (e *Engine) RunTaskNow(ctx context.Context, taskID string) error {
 		e.mu.Unlock()
 		return fmt.Errorf("record run start: %w", err)
 	}
-	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce(), resume.continuesSession())
-	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], step, sessionID, resume, notes, now)
+	step := stepRunFor(*target, st, cfg.Tasks, e.historyOnce(), sess.resume.continuesSession())
+	startErr := e.launchTask(*target, cfg.Settings, resolved, deps[taskID], step, sess, notes, now)
 	e.mu.Unlock()
 	if startErr != nil {
 		e.undoStepStart(*target, st)

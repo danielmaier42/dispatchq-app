@@ -172,8 +172,10 @@ export interface RunProvider {
   name?: string
   // The model dispatchq asked for: possibly an alias, absent for the harness default.
   model?: string
-  // The full id that ran, where it is known.
+  // The full id the harness said it ran.
   reported_model?: string
+  // The full id dispatchq resolved an alias to.
+  resolved_model?: string
   reasoning_effort?: string
   access_mode?: AccessMode
   pool?: string

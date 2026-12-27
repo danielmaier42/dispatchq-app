@@ -84,9 +84,11 @@ type StepState struct {
 	// run and cleared once that run has started.
 	ResumeNote string `json:"resume_note,omitempty"`
 	// SessionID and ProviderID name the session the next attempt continues,
-	// so work done in an earlier attempt is not done again.
-	SessionID  string `json:"session_id,omitempty"`
-	ProviderID string `json:"provider_id,omitempty"`
+	// so work done in an earlier attempt is not done again. SessionModel is the
+	// model it started with, when an alias named it.
+	SessionID    string       `json:"session_id,omitempty"`
+	ProviderID   string       `json:"provider_id,omitempty"`
+	SessionModel SessionModel `json:"session_model,omitzero"`
 	// WorkflowID is the workflow the step's attempts belong to, so a later
 	// attempt joins it without depending on history being written yet.
 	WorkflowID string `json:"workflow_id,omitempty"`

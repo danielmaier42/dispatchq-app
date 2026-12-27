@@ -121,7 +121,7 @@ func TestRecoverContinuesAnInterruptedOneShotOnce(t *testing.T) {
 
 	// The continuation is cut off as well: the task is given up on.
 	if err := st.UpdateState(func(s *store.State) error {
-		s.SetInterruptedResume("relock", "sess-1", "claude", "run-0")
+		s.SetInterruptedResume("relock", "sess-1", "claude", "run-0", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -371,7 +371,7 @@ func TestAResumeCutOffBeforeTheSessionWasNamedAgainContinues(t *testing.T) {
 	e, st := newTestEngine(t, r, fc)
 	saveTasks(t, st, asapTask("relock", false))
 	if err := st.UpdateState(func(s *store.State) error {
-		s.SetPendingResume("relock", "sess-paused", "claude")
+		s.SetPendingResume("relock", "sess-paused", "claude", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

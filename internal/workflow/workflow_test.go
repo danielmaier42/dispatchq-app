@@ -111,6 +111,22 @@ func TestContextLabelsResultsAsData(t *testing.T) {
 
 // TestContextIsBounded: a join's prompt still has to fit in a context window,
 // and a reader has to be told when they are not seeing all of it.
+// TestContextNamesTheModelThatRan: the join reads the full id, whether the
+// harness reported it or dispatchq resolved it, and the configured name when
+// neither is known.
+func TestContextNamesTheModelThatRan(t *testing.T) {
+	for want, p := range map[string]store.RunProvider{
+		"claude-opus-5-6": {Name: "P", Model: "opus", ReportedModel: "claude-opus-5-6"},
+		"gpt-6.2-sol":     {Name: "P", Model: "sol", ResolvedModel: "gpt-6.2-sol"},
+		"gpt-6-sol":       {Name: "P", Model: "gpt-6-sol"},
+	} {
+		got := Context([]Dependency{{JobID: "a", Run: store.Run{Provider: p}}})
+		if !strings.Contains(got, "provider: P ("+want+")\n") {
+			t.Errorf("context does not name %s:\n%s", want, got)
+		}
+	}
+}
+
 func TestContextIsBounded(t *testing.T) {
 	huge := run("a", "Wordy job", store.StatusSuccess, strings.Repeat("word ", 40000))
 	huge.LogPath = "/logs/run-a.log"

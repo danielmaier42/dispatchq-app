@@ -58,7 +58,7 @@ describe('anyFilter', () => {
 
 describe('runModel', () => {
   it('prefers the id that ran over the alias the task names', () => {
-    expect(runModel(run({provider: {model: 'sol', reported_model: 'gpt-6.2-sol'}}))).toBe('gpt-6.2-sol')
+    expect(runModel(run({provider: {model: 'sol', resolved_model: 'gpt-6.2-sol'}}))).toBe('gpt-6.2-sol')
     expect(runModel(run({provider: {model: 'gpt-6-sol'}}))).toBe('gpt-6-sol')
     expect(runModel(run({}))).toBe('')
   })

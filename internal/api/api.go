@@ -1528,9 +1528,9 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 // named by the `provider` query parameter; without one the default provider's
 // list is returned, which is what the task form wants before anything is chosen.
 //
-// A catalog is never validation: a model a task names but this list does not is
-// passed to the harness unchanged, so a discovery failure costs suggestions and
-// nothing else.
+// The list is a suggestion: a full model id it lacks is passed to the harness
+// unchanged, so a discovery failure costs suggestions and nothing else. An
+// alias is resolved when a run starts (see provider.ResolveModel).
 func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
 	set, ok := s.providerSet(w)
 	if !ok {

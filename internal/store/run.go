@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/danielmaier42/claudeq/internal/task"
@@ -49,9 +50,11 @@ type RunProvider struct {
 	// Model is the effective model; empty means the harness's own default.
 	Model string `json:"model,omitempty"`
 	// ReportedModel is the model the harness said it ran, where it says so: the
-	// full id behind an alias, or the default behind an empty Model. For a
-	// harness that says nothing it is the id dispatchq resolved an alias to.
+	// full id behind an alias, or the default behind an empty Model.
 	ReportedModel string `json:"reported_model,omitempty"`
+	// ResolvedModel is the full id dispatchq gave the harness for the alias in
+	// Model. Empty when it passed Model on as it is.
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// ReasoningEffort is what the run asked for, where the harness takes one.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// AccessMode is the authority the run was given.
@@ -66,12 +69,37 @@ type RunProvider struct {
 const ScriptRunKind = "script"
 
 // ModelName is the model the run used as best known: what the harness
-// reported, else what dispatchq asked for. Empty means neither is known.
+// reported, else the id dispatchq resolved an alias to, else what the task
+// asked for. Empty means none is known.
 func (p RunProvider) ModelName() string {
-	if p.ReportedModel != "" {
-		return p.ReportedModel
+	return cmp.Or(p.ReportedModel, p.ResolvedModel, p.Model)
+}
+
+// SessionModel is what a continuation of the run's session has to know about
+// its model.
+func (p RunProvider) SessionModel() SessionModel {
+	if p.ResolvedModel == "" {
+		return SessionModel{}
 	}
-	return p.Model
+	return SessionModel{Alias: p.Model, ID: p.ResolvedModel}
+}
+
+// SessionModel is the model a session started with, when its task named it by
+// an alias dispatchq resolved. The alias may stand for a newer model by the time
+// the session continues; the session stays on the one it has.
+type SessionModel struct {
+	Alias string `json:"alias"`
+	ID    string `json:"id"`
+}
+
+// For returns the id a continuation runs on when its task asks for model, or ""
+// when nothing binds it: the session had no alias, or the task was given
+// another model since.
+func (m SessionModel) For(model string) string {
+	if m.Alias != model {
+		return ""
+	}
+	return m.ID
 }
 
 // IsScript reports whether the run executed a script rather than an agent

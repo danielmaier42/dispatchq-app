@@ -255,11 +255,15 @@ type Description struct {
 }
 
 // Model is a model an adapter offers as a suggestion. The id is what a task
-// stores; the label is what the app shows. A catalog is never validation: a
-// model a task names but this list does not is passed to the harness anyway.
+// stores; the label is what the app shows. The list is a suggestion: a full
+// model id it lacks is passed to the harness anyway. Whether a name is an alias,
+// and for what, is the adapter's to say (see ModelResolver).
 type Model struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// Hidden marks a model the harness knows but does not offer. No alias
+	// stands for it.
+	Hidden bool `json:"-"`
 }
 
 // EventType is a normalized application event. Adapters translate their
@@ -348,8 +352,7 @@ type Result struct {
 	Status store.RunStatus
 	// SessionID is the session the run actually used.
 	SessionID string
-	// Model is the model the harness reported running, or the full id dispatchq
-	// resolved an alias to; empty when neither is known.
+	// Model is the model the harness reported running; empty when it named none.
 	Model string
 	// ExitCode is the harness process's exit status.
 	ExitCode int

@@ -505,16 +505,8 @@ func (e *Executor) Run(ctx context.Context, req Request) (provider.Result, error
 	if err != nil {
 		return provider.Result{}, err
 	}
-	res, err := e.runHarness(ctx, req, p)
-	if res.Model == "" {
-		res.Model = p.resolvedModel
-	}
-	return res, err
-}
-
-// runHarness starts a prepared run and reads it to its end.
-func (e *Executor) runHarness(ctx context.Context, req Request, p prepared) (provider.Result, error) {
 	invocation := p.invocation
+
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The native host resolves an npm or scoop .cmd shim to the program it

@@ -69,7 +69,7 @@ export const emptyFilters: LogFilters = {
 export const NO_GROUP = ' none'
 export const groupKey = (r: Run) => r.task?.group || NO_GROUP
 // The model a run used as best known, as store.RunProvider.ModelName has it.
-export const runModel = (r: Run) => r.provider?.reported_model || r.provider?.model || ''
+export const runModel = (r: Run) => r.provider?.reported_model || r.provider?.resolved_model || r.provider?.model || ''
 export const providerKey = (r: Run) => r.provider?.id || r.provider?.name || ''
 
 // What the search looks through: the task, its folder, the harness and model,
@@ -82,6 +82,7 @@ function haystack(r: Run): string[] {
     r.provider?.name,
     r.provider?.model,
     r.provider?.reported_model,
+    r.provider?.resolved_model,
     r.provider?.pool,
     r.task?.group,
     statusLabel(r),

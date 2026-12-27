@@ -27,7 +27,11 @@ export function ModelSelect({
     {value: '', label: emptyLabel},
     ...models.map((m) => ({value: m.id, label: m.label})),
   ]
-  if (value && !models.some((m) => m.id === value)) options.push({value, label: `${value} (custom)`})
+  if (value && !models.some((m) => m.id === value)) {
+    // A Codex family is listed as "sol" but may be stored as "gpt-sol".
+    const alias = models.some((m) => 'gpt-' + m.id === value)
+    options.push({value, label: `${value} (${alias ? 'latest' : 'custom'})`})
+  }
   return (
     <Select
       id={id}

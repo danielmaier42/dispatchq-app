@@ -217,6 +217,8 @@ type PendingResume struct {
 	// provider cannot continue a session the old one owns, and dispatchq does not
 	// try — it starts fresh and says so.
 	ProviderID string `json:"provider_id,omitempty"`
+	// Model is the model the session started with, when an alias named it.
+	Model SessionModel `json:"model,omitzero"`
 	// AfterInterrupt marks a session that continues because DispatchQ itself
 	// cut its run off (a shutdown, a daemon that died), not because of a limit.
 	// Such a session gets one more go: interrupted again, the task is retired.
@@ -380,8 +382,8 @@ func (s *State) PendingResume(taskID string) (PendingResume, bool) {
 // (InterruptedRun) when a limit pauses it, whatever session id the harness
 // reports: it was given its one more go, and a pause on the way does not give
 // it another.
-func (s *State) SetPendingResume(taskID, sessionID, providerID string) {
-	next := PendingResume{SessionID: sessionID, ProviderID: providerID}
+func (s *State) SetPendingResume(taskID, sessionID, providerID string, model SessionModel) {
+	next := PendingResume{SessionID: sessionID, ProviderID: providerID, Model: model}
 	if prev, ok := s.PendingResumes[taskID]; ok {
 		next.InterruptedRun = prev.InterruptedRun
 	}
@@ -390,9 +392,9 @@ func (s *State) SetPendingResume(taskID, sessionID, providerID string) {
 
 // SetInterruptedResume records that a task should continue the session a
 // DispatchQ shutdown or crash cut off (see PendingResume.AfterInterrupt).
-func (s *State) SetInterruptedResume(taskID, sessionID, providerID, runID string) {
+func (s *State) SetInterruptedResume(taskID, sessionID, providerID, runID string, model SessionModel) {
 	s.PendingResumes[taskID] = PendingResume{
-		SessionID: sessionID, ProviderID: providerID, AfterInterrupt: true, InterruptedRun: runID,
+		SessionID: sessionID, ProviderID: providerID, Model: model, AfterInterrupt: true, InterruptedRun: runID,
 	}
 }
 

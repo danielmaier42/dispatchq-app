@@ -448,7 +448,7 @@ func TestCheckHealthUnreadyStates(t *testing.T) {
 }
 
 func TestListModels(t *testing.T) {
-	catalog := []byte(`{"models":[{"slug":"gpt-5.6-sol","display_name":"GPT-5.6 Sol"},{"slug":"gpt-6-astra"}]}`)
+	catalog := []byte(`{"models":[{"slug":"gpt-5.6-sol","display_name":"GPT-5.6 Sol"},{"slug":"gpt-6-astra"},{"slug":"gpt-7-nova","visibility":"hide"}]}`)
 	p := &fakeProber{out: map[string][]byte{"debug": catalog}}
 	got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: p})
 	want := []provider.Model{
@@ -456,6 +456,7 @@ func TestListModels(t *testing.T) {
 		{ID: "astra", Label: "Astra (latest)"},
 		{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
 		{ID: "gpt-6-astra", Label: "gpt-6-astra"},
+		{ID: "gpt-7-nova", Label: "gpt-7-nova", Hidden: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %+v, want %+v", got, want)

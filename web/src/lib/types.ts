@@ -170,7 +170,10 @@ export interface RunProvider {
   id?: string
   kind?: ProviderKind | 'script'
   name?: string
+  // The model dispatchq asked for: possibly an alias, absent for the harness default.
   model?: string
+  // The full id that ran, where it is known.
+  reported_model?: string
   reasoning_effort?: string
   access_mode?: AccessMode
   pool?: string

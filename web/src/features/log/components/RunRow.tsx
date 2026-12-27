@@ -8,7 +8,7 @@ import {cn} from '@/lib/utils'
 import {cancelResume, replayRun} from '../actions'
 import {useNow} from '@/hooks/use-now'
 import {runMetrics, runTimeTip} from '../metrics'
-import {errorLine, runFolder} from '../runs'
+import {errorLine, runFolder, runModel} from '../runs'
 import {openRunLog} from '../store'
 import {StatusPill} from './StatusPill'
 import {NO_CREDIT} from '@/features/dashboard/use-no-credit'
@@ -103,7 +103,7 @@ export function RunRow({
               {provider && (
                 <Meta>
                   {provider.name}
-                  {provider.model && <span className="ml-1 font-mono text-[11.5px]">{provider.model}</span>}
+                  {runModel(run) && <span className="ml-1 font-mono text-[11.5px]">{runModel(run)}</span>}
                   {provider.pool && (
                     <span className="ml-1 text-subtle-foreground">via pool {provider.pool}</span>
                   )}

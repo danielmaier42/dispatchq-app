@@ -452,6 +452,8 @@ func TestListModels(t *testing.T) {
 	p := &fakeProber{out: map[string][]byte{"debug": catalog}}
 	got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: p})
 	want := []provider.Model{
+		{ID: "sol", Label: "Sol (latest)"},
+		{ID: "astra", Label: "Astra (latest)"},
 		{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
 		{ID: "gpt-6-astra", Label: "gpt-6-astra"},
 	}
@@ -474,8 +476,8 @@ func TestListModelsFallsBackToTheBundledList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: tc.prober})
-			if !reflect.DeepEqual(got, bundledModels) {
-				t.Fatalf("models = %+v, want the bundled fallback %+v", got, bundledModels)
+			if want := withAliases(bundledModels); !reflect.DeepEqual(got, want) {
+				t.Fatalf("models = %+v, want the bundled fallback %+v", got, want)
 			}
 		})
 	}
@@ -505,7 +507,7 @@ func TestAFallbackCatalogIsNotRemembered(t *testing.T) {
 	a := newAdapter("")
 	inst := instance(fakeBinary(t))
 	failing := &fakeProber{err: map[string]error{"debug": errors.New("unknown command")}}
-	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: failing}); len(got) != len(bundledModels) {
+	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: failing}); len(got) != len(withAliases(bundledModels)) {
 		t.Fatalf("models = %+v, want the fallback", got)
 	}
 	working := &fakeProber{out: map[string][]byte{

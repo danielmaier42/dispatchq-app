@@ -49,7 +49,8 @@ type RunProvider struct {
 	// Model is the effective model; empty means the harness's own default.
 	Model string `json:"model,omitempty"`
 	// ReportedModel is the model the harness said it ran, where it says so: the
-	// full id behind an alias, or the default behind an empty Model.
+	// full id behind an alias, or the default behind an empty Model. For a
+	// harness that says nothing it is the id dispatchq resolved an alias to.
 	ReportedModel string `json:"reported_model,omitempty"`
 	// ReasoningEffort is what the run asked for, where the harness takes one.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`

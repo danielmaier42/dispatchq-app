@@ -57,8 +57,10 @@ type processes interface {
 }
 
 // recordLive writes down the process of a run that has just started, so a
-// daemon that did not start it can find it again.
-func (e *Engine) recordLive(t task.Task, rec store.Run, pid int) {
+// daemon that did not start it can find it again. model is the full id behind an
+// alias dispatchq resolved, "" when there is none: no log names it, so it would
+// be lost with the daemon.
+func (e *Engine) recordLive(t task.Task, rec store.Run, pid int, model string) {
 	if !recoverRuns {
 		return
 	}
@@ -68,6 +70,7 @@ func (e *Engine) recordLive(t task.Task, rec store.Run, pid int) {
 		return
 	}
 	rec.PID = pid
+	rec.Provider.ReportedModel = model
 	if err := e.store.UpdateState(func(st *store.State) error {
 		st.SetLiveRun(store.LiveRun{Run: rec, PID: pid, ProcessStart: start})
 		return nil

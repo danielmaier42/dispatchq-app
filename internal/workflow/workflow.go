@@ -205,8 +205,8 @@ func Context(deps []Dependency) string {
 		fmt.Fprintf(&b, "job: %s\n", d.Name)
 		if d.Run.Provider.Name != "" {
 			fmt.Fprintf(&b, "provider: %s", d.Run.Provider.Name)
-			if d.Run.Provider.Model != "" {
-				fmt.Fprintf(&b, " (%s)", d.Run.Provider.Model)
+			if model := d.Run.Provider.ModelName(); model != "" {
+				fmt.Fprintf(&b, " (%s)", model)
 			}
 			b.WriteByte('\n')
 		}

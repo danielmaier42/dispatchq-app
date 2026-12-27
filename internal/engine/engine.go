@@ -1103,7 +1103,7 @@ func (e *Engine) launchTask(t task.Task, settings store.Settings, resolved provi
 		CustomSystemPrompt: settings.SystemPrompt,
 		IdleTimeout:        settings.IdleTimeout(),
 		Log:                logFile,
-		Started:            func(pid int) { e.recordLive(t, rec, pid) },
+		Started:            func(pid int, model string) { e.recordLive(t, rec, pid, model) },
 	}
 	// Per-run context so a single run can be cancelled from the dashboard
 	// without touching the daemon-wide runCtx (which shutdown owns).

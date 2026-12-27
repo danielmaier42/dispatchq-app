@@ -75,7 +75,7 @@ type startedStub struct {
 
 func (s *startedStub) Run(ctx context.Context, req executor.Request) (provider.Result, error) {
 	s.procs.spawn(s.pid, "Mon Nov  9 20:00:04 2026")
-	req.Started(s.pid)
+	req.Started(s.pid, "full-model-id")
 	select {
 	case <-s.block:
 	case <-ctx.Done():
@@ -195,6 +195,20 @@ func TestRecoverTakesBackRunThatOutlivedTheDaemon(t *testing.T) {
 	e.WaitIdle()
 	if n := len(second.requests()); n != 1 {
 		t.Fatalf("one-shot task ran again after its continuation ended (%d runs)", n)
+	}
+}
+
+// No log names the model an alias was resolved to, so it is recorded with the
+// process and outlives the daemon that resolved it.
+func TestRecoverKeepsTheResolvedModel(t *testing.T) {
+	e, st, procs, _ := daemonDies(t)
+	if _, _, err := e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	procs.exit(41315)
+	e.WaitIdle()
+	if got := latestRun(t, st, "run-1").Provider.ReportedModel; got != "full-model-id" {
+		t.Fatalf("reported model = %q, want the resolved id", got)
 	}
 }
 

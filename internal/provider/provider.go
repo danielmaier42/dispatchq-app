@@ -348,7 +348,8 @@ type Result struct {
 	Status store.RunStatus
 	// SessionID is the session the run actually used.
 	SessionID string
-	// Model is the model the harness reported running; empty when it named none.
+	// Model is the model the harness reported running, or the full id dispatchq
+	// resolved an alias to; empty when neither is known.
 	Model string
 	// ExitCode is the harness process's exit status.
 	ExitCode int
@@ -422,6 +423,28 @@ type Adapter interface {
 	ParseAside(out []byte) (Aside, error)
 	// NewParser returns a parser for one run's output.
 	NewParser() Parser
+}
+
+// ModelResolver is implemented by an adapter whose harness does not understand
+// every model name dispatchq accepts for it.
+type ModelResolver interface {
+	// ResolveModel returns the model id to hand the harness for a configured
+	// name. It may ask the CLI through h but must never consume model usage. A
+	// name the harness takes as it is comes back unchanged; an alias that stands
+	// for nothing is an error.
+	ResolveModel(ctx context.Context, inst Instance, h Host, model string) (string, error)
+}
+
+// ResolveModel turns a configured model name into the one the harness is given.
+// Everything that starts a harness goes through it, whichever setting the name
+// came from. Adapters whose harness resolves its own aliases get the name
+// unchanged.
+func ResolveModel(ctx context.Context, ad Adapter, inst Instance, h Host, model string) (string, error) {
+	r, ok := ad.(ModelResolver)
+	if !ok {
+		return model, nil
+	}
+	return r.ResolveModel(ctx, inst, h, model)
 }
 
 // ErrUnsupported is returned by an adapter asked for something its harness

@@ -81,12 +81,15 @@ func (a *Adapter) CheckHealth(ctx context.Context, inst provider.Instance, h pro
 	return provider.Health{State: provider.HealthReady, Binary: bin, Detail: detail}
 }
 
-// bundledModels is the fallback catalog: the two models the spike saw Codex
-// bundle. It is a suggestion list, never validation — a model dispatchq has never
-// heard of is passed to the harness unchanged.
+// bundledModels is the fallback catalog: the newest release of each family in
+// the catalog of Codex 0.179. It is a suggestion list and what an alias resolves
+// against when the CLI cannot be asked, never validation: a full model id
+// dispatchq has never heard of is passed to the harness unchanged.
 var bundledModels = []provider.Model{
-	{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
-	{ID: "gpt-6-astra", Label: "GPT-6 Astra"},
+	{ID: "gpt-6.3-astra", Label: "GPT-6.3 Astra"},
+	{ID: "gpt-6.2-sol", Label: "GPT-6.2 Sol"},
+	{ID: "gpt-6.1-terra", Label: "GPT-6.1 Terra"},
+	{ID: "gpt-6-luna", Label: "GPT-6 Luna"},
 }
 
 // modelCatalog is what `codex debug models --bundled` answers with.
@@ -100,9 +103,15 @@ type modelCatalog struct {
 // ListModels implements provider.Adapter. The bundled catalog is a debug
 // command, so its absence is not a problem worth reporting: whatever it cannot
 // answer falls back to the small built-in list, and either way the result is
-// only a suggestion for the UI.
+// only a suggestion for the UI. The aliases ResolveModel understands come first.
 func (a *Adapter) ListModels(ctx context.Context, inst provider.Instance, h provider.Host) []provider.Model {
-	return a.catalog.Lookup(inst, func() ([]provider.Model, bool) {
+	return withAliases(a.catalog.Lookup(inst, a.discover(ctx, inst, h)))
+}
+
+// discover asks the instance's CLI for its catalog, in the form
+// provider.Catalog takes: the list, and whether it is the real one.
+func (a *Adapter) discover(ctx context.Context, inst provider.Instance, h provider.Host) func() ([]provider.Model, bool) {
+	return func() ([]provider.Model, bool) {
 		bin := a.ResolveBinary(inst)
 		if bin == "" {
 			return bundledModels, false
@@ -130,7 +139,7 @@ func (a *Adapter) ListModels(ctx context.Context, inst provider.Instance, h prov
 			return bundledModels, false
 		}
 		return models, true
-	})
+	}
 }
 
 // saysNotLoggedIn reports whether the CLI itself said nobody is signed in, as

@@ -813,7 +813,7 @@ first. The window opens on the Dashboard:
   keys) shows all three for it. Above it the period's totals with the all-time
   figures beside them, below it one row per provider with its runs, outcomes
   and runtime in that period, and under each provider one row per model that
-  ran (as the harness reported it, so an alias and its full id share a row;
+  ran (the full id where it is known, so an alias and its full id share a row;
   else as the task named it, *Harness default* when neither is known). The rows
   follow the chart's switch: the bar, the figure on the right and the order
   show the chosen measure. A provider's bar is its share of the period, a
@@ -905,13 +905,40 @@ A provider has:
 | Binary | Absolute path to the CLI. The background daemon can't see your shell `PATH`, so a full path is safest; empty auto-detects and the card offers what it found. |
 | Configuration directory | Where that CLI keeps its account and sessions. Empty uses the CLI's own (`~/.claude`, `~/.codex`, `~/.config/opencode`), which the field shows as its placeholder. Two providers with separate directories are two separate accounts. |
 | Environment variables | Variables the CLI is started with on every run, readiness check and terminal continuation, on top of DispatchQ's own environment (and winning over it). See [Environment variables](#environment-variables). |
-| Default model | Used for tasks on this provider that name no model of their own. |
+| Default model | Used for tasks on this provider that name no model of their own. An alias works too (see [Model names](#model-names)). |
 | When the limit is reached | Another provider that takes this one's tasks while its allowance is used up. Empty means they wait for the window to reopen, which is what DispatchQ did before. |
 | Model there | The model those substituted runs are given. Empty (*Decided by DispatchQ*) keeps the task's own model between two accounts of the same CLI and takes the substitute's default model otherwise. Only shown once a fallback is chosen, and cleared with it. |
 | Enabled | Off keeps the provider and its tasks, but runs nothing on it. |
 
 Both paths must be absolute; a leading `~` is expanded and stored resolved, so
 the file says what is actually used.
+
+### Model names
+
+A model can be named in full or, on Claude and Codex, by its family. A family
+name is an alias for the latest release of that family.
+
+- **Claude Code** resolves its own aliases (`opus`, `sonnet`, `haiku`).
+- **Codex** accepts full ids only, so DispatchQ resolves the alias for it. `sol`
+  and `gpt-sol` both mean the `gpt-<version>-sol` with the highest version in the
+  catalog of the installed Codex CLI, and the same goes for every other family in
+  it (`astra`, `terra`, `luna`). Versions are compared as numbers, so 6.10 is
+  newer than 6.2. A name the catalog lists exactly is always used as it is.
+- **opencode** takes the names it is configured with, unchanged.
+
+The Codex alias works wherever a model can be named: a task, a provider's
+default model, *Model there* of a fallback, a task on a pool, and the prompt
+review and assistant models in Settings. The model lists in the app offer it as
+*Sol (latest)*. The setting keeps the alias; it is resolved again at the start
+of every run, so a recurring task moves to a new release once the Codex CLI
+that knows it is installed. The Log and Usage show the full id that ran.
+
+If the CLI cannot be asked for its catalog, the last one it gave since the
+daemon started is used, else a list built into DispatchQ. An alias that matches
+nothing (a single word such as `nova` or `gpt-nova`) is never passed on to
+Codex: the run fails at once, before the CLI starts, and its error names the
+alias and the provider. Other names the catalog does not list are passed to
+Codex unchanged.
 
 ### Environment variables
 
@@ -1466,7 +1493,7 @@ dispatchq provider disable claude                         # keep it, run nothing
 
 # a second Claude account, a Codex provider, and opencode with a local model
 dispatchq provider add claude-work --kind claude-code --config-dir ~/.claude-work
-dispatchq provider add codex --kind codex --default-model gpt-5.6-sol
+dispatchq provider add codex --kind codex --default-model sol
 dispatchq provider add local --kind opencode
 
 # a Claude provider on API billing (values are never printed back)

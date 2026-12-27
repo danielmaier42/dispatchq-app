@@ -96,6 +96,34 @@ func TestAskIssuesASessionID(t *testing.T) {
 	}
 }
 
+// aliasAdapter is a stub whose harness needs its model names resolved.
+type aliasAdapter struct{ *stubAdapter }
+
+func (aliasAdapter) ResolveModel(_ context.Context, _ provider.Instance, _ provider.Host, model string) (string, error) {
+	if model != "alias" {
+		return "", errors.New("no such alias")
+	}
+	return "full-id", nil
+}
+
+// TestAskResolvesTheModel: dispatchq's own questions reach the same CLI as a
+// run, so they must not hand it an alias either.
+func TestAskResolvesTheModel(t *testing.T) {
+	a := &stubAdapter{caps: provider.Capabilities{Asides: true}, binary: "/bin/stub"}
+	r, inst := newRunner(t, a, "answer", nil)
+	r.Registry = provider.NewRegistry(aliasAdapter{a})
+
+	if _, err := r.Ask(context.Background(), inst, provider.AsideRequest{Text: "hi", Model: "alias"}); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if a.saw.Model != "full-id" {
+		t.Errorf("adapter saw model %q, want the resolved id", a.saw.Model)
+	}
+	if _, err := r.Ask(context.Background(), inst, provider.AsideRequest{Text: "hi", Model: "other"}); err == nil {
+		t.Error("an alias that matches nothing was asked anyway")
+	}
+}
+
 // TestAskKeepsTheHarnessesOwnSessionID: a harness that names its own session
 // wins, because that is the name the next turn has to use.
 func TestAskKeepsTheHarnessesOwnSessionID(t *testing.T) {

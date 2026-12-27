@@ -10,6 +10,7 @@ import {
   filterMenus,
   groupWorkflows,
   runMatches,
+  runModel,
   staleChoices,
   statusLabel,
 } from './runs'
@@ -55,7 +56,21 @@ describe('anyFilter', () => {
   })
 })
 
+describe('runModel', () => {
+  it('prefers the id that ran over the alias the task names', () => {
+    expect(runModel(run({provider: {model: 'sol', reported_model: 'gpt-6.2-sol'}}))).toBe('gpt-6.2-sol')
+    expect(runModel(run({provider: {model: 'gpt-6-sol'}}))).toBe('gpt-6-sol')
+    expect(runModel(run({}))).toBe('')
+  })
+})
+
 describe('runMatches', () => {
+  it('finds a run by the model it named and by the one that ran', () => {
+    const r = run({provider: {model: 'opus', reported_model: 'claude-opus-5-6'}})
+    expect(runMatches(r, {...emptyFilters, query: 'opus'})).toBe(true)
+    expect(runMatches(r, {...emptyFilters, query: 'claude-opus-5-6'})).toBe(true)
+  })
+
   it('searches both spellings of the outcome and the folder', () => {
     const r = run({status: 'rate_limited_waiting', resume_pending: true, task})
     expect(runMatches(r, {...emptyFilters, query: 'rate limited'})).toBe(true)

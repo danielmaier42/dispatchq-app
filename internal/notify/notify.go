@@ -16,12 +16,14 @@ import (
 
 // Notification is a single message to deliver. It is kept on disk while a
 // channel still has to deliver it (the daemon's delivery outbox), hence the
-// JSON names. Every notification goes out at the channels' normal priority.
-// Outbox entries left by releases that pushed failures at high priority still
-// carry a "priority" field; decoding ignores it, so their retry is normal too.
+// JSON names.
 type Notification struct {
 	Title   string `json:"title"`
 	Message string `json:"message"`
+	// Priority is how urgent it is. It is stored as "prio", not "priority":
+	// outbox entries left by releases that pushed failures at high priority
+	// carry a numeric "priority", which decoding must keep ignoring.
+	Priority Priority `json:"prio,omitempty"`
 	// ID names the notification in the daemon's inbox (store.InboxEntry). The
 	// macOS notification carries it so a click can mark that entry read (see
 	// cmd/dispatchqapp, notifyclick_cocoa.m); other channels ignore it.
@@ -81,7 +83,7 @@ func (m Mac) Notify(ctx context.Context, n Notification) error {
 		// fall through to osascript on failure
 	}
 	script := fmt.Sprintf("display notification %s with title %s",
-		asString(n.Message), asString(n.Title))
+		asString(n.Message), asString(markedTitle(n)))
 	if out, err := m.Runner.Run(ctx, "osascript", "-e", script); err != nil {
 		return fmt.Errorf("osascript: %w (%s)", err, string(out))
 	}
@@ -127,6 +129,13 @@ func asString(s string) string {
 	r := strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
 	return "\"" + r.Replace(s) + "\""
 }
+
+// How often Pushover repeats an urgent notification nobody has acknowledged,
+// and for how long, in seconds (it accepts 30 and up, and at most 10800).
+const (
+	pushoverUrgentRetry  = "120"
+	pushoverUrgentExpire = "3600"
+)
 
 // DefaultPushoverURL is the Pushover messages endpoint.
 const DefaultPushoverURL = "https://api.pushover.net/1/messages.json"
@@ -181,6 +190,16 @@ func (p Pushover) Deliver(ctx context.Context, n Notification) (string, error) {
 	}
 	if n.URL != "" {
 		form.Set("url", n.URL)
+	}
+	switch n.Priority {
+	case PriorityLow:
+		form.Set("priority", "-1")
+	case PriorityHigh:
+		form.Set("priority", "1")
+	case PriorityUrgent:
+		form.Set("priority", "2")
+		form.Set("retry", pushoverUrgentRetry)
+		form.Set("expire", pushoverUrgentExpire)
 	}
 	reply, err := post(ctx, p.Client, "pushover", endpoint, "application/x-www-form-urlencoded", form.Encode(), nil)
 	return receiptField(reply, "request"), err

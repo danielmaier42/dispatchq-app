@@ -575,6 +575,7 @@ func inboxEntry(n notify.Notification, sentAt time.Time) store.InboxEntry {
 		Kind:       n.Kind,
 		Title:      n.Title,
 		Message:    n.Message,
+		Priority:   string(n.Priority),
 		ArtifactID: n.ArtifactID,
 		RunID:      n.RunID,
 		URL:        n.URL,

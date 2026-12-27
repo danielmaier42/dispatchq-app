@@ -56,8 +56,9 @@ func (e *Engine) deliverTaskNotifications() {
 
 // taskNotification renders an outbox entry for the channels: title and body
 // cut to what they accept, the body attributed to the task that sent it so the
-// operator can tell which job is talking, and the link re-checked here at the
-// point of use (the CLI validates it too, but the outbox is a plain file).
+// operator can tell which job is talking, and link and priority re-checked here
+// at the point of use (the CLI validates them too, but the outbox is a plain
+// file).
 //
 // The sending run is attribution, not a click target: what the task pointed
 // at is its link, if any, so the run id stays out of the notification.
@@ -71,11 +72,16 @@ func taskNotification(n store.Notification) notify.Notification {
 		fmt.Fprintf(os.Stderr, "dispatchqd: notification %q: ignoring link %q (not an http(s) URL)\n", n.Title, link)
 		link = ""
 	}
+	prio, err := notify.ParsePriority(n.Priority)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dispatchqd: notification %q: sending at normal priority: %v\n", n.Title, err)
+	}
 	return notify.Notification{
 		Kind:     store.InboxKindTask,
 		Title:    truncateRunes(n.Title, taskNotifyTitleLimit),
 		Message:  truncateRunes(body, taskNotifyBodyLimit),
 		URL:      link,
+		Priority: prio,
 		TaskID:   n.TaskID,
 		TaskName: n.TaskName,
 	}

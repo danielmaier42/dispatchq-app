@@ -20,6 +20,8 @@ type InboxEntry struct {
 	// Title and Message are what the channels showed.
 	Title   string `json:"title"`
 	Message string `json:"message"`
+	// Priority is how urgent it was sent (a notify.Priority); empty is normal.
+	Priority string `json:"prio,omitempty"`
 	// ArtifactID, RunID and URL are the click target, at most one of them set:
 	// the artifact to open in the viewer, the run whose log to open, or the
 	// link to open in the browser. None set means the notification itself is

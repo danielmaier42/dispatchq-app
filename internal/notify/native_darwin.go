@@ -66,14 +66,30 @@ static void cqPutInfo(NSMutableDictionary *info, NSString *key, const char *valu
     }
 }
 
-static int cqPostNotification(const char *ctitle, const char *cbody, const char *cid,
+// The levels cqPostNotification takes, kept in sync with nativeLevel.
+enum { cqLevelNormal = 0, cqLevelLow = 1, cqLevelHigh = 2 };
+
+static int cqPostNotification(int level, const char *ctitle, const char *cbody, const char *cid,
                               const char *cartifact, const char *crun, const char *curl) {
     @try {
         UNUserNotificationCenter *c = [UNUserNotificationCenter currentNotificationCenter];
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
         content.title = [NSString stringWithUTF8String:(ctitle ? ctitle : "")];
         content.body  = [NSString stringWithUTF8String:(cbody ? cbody : "")];
-        content.sound = [UNNotificationSound defaultSound];
+        // Low goes to Notification Center without a banner or a sound. High asks
+        // to break through Focus, which macOS grants only to an app signed with
+        // the time-sensitive entitlement; an ad-hoc signed build (what is
+        // released today) cannot carry it, and is shown like normal instead.
+        if (level != cqLevelLow) {
+            content.sound = [UNNotificationSound defaultSound];
+        }
+        if (@available(macOS 12.0, *)) {
+            if (level == cqLevelLow) {
+                content.interruptionLevel = UNNotificationInterruptionLevelPassive;
+            } else if (level == cqLevelHigh) {
+                content.interruptionLevel = UNNotificationInterruptionLevelTimeSensitive;
+            }
+        }
         NSMutableDictionary *info = [NSMutableDictionary dictionary];
         cqPutInfo(info, @"cq_notification", cid);
         cqPutInfo(info, @"cq_artifact", cartifact);
@@ -110,16 +126,30 @@ func requestNativeAuth() { C.cqRequestNotifyAuth() }
 
 func nativeAuthorizationStatus() string { return C.GoString(C.cqAuthorizationStatus()) }
 
+// nativeLevel is p as cqPostNotification takes it. macOS has nothing above
+// time-sensitive without Apple's critical-alert entitlement, so high and
+// urgent differ only in the title's mark.
+func nativeLevel(p Priority) C.int {
+	switch {
+	case p == PriorityLow:
+		return C.cqLevelLow
+	case p.elevated():
+		return C.cqLevelHigh
+	default:
+		return C.cqLevelNormal
+	}
+}
+
 func postNativeNotification(n Notification) error {
 	cstr := func(v string) *C.char { return C.CString(v) }
-	ct, cb := cstr(n.Title), cstr(n.Message)
+	ct, cb := cstr(markedTitle(n)), cstr(n.Message)
 	ci, ca, cr, cu := cstr(n.ID), cstr(n.ArtifactID), cstr(n.RunID), cstr(n.URL)
 	defer func() {
 		for _, p := range []*C.char{ct, cb, ci, ca, cr, cu} {
 			C.free(unsafe.Pointer(p))
 		}
 	}()
-	if rc := C.cqPostNotification(ct, cb, ci, ca, cr, cu); rc != 0 {
+	if rc := C.cqPostNotification(nativeLevel(n.Priority), ct, cb, ci, ca, cr, cu); rc != 0 {
 		return fmt.Errorf("native notification failed (rc=%d)", int(rc))
 	}
 	return nil

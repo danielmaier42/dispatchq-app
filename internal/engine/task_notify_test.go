@@ -1,12 +1,18 @@
 package engine
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/danielmaier42/claudeq/internal/clock"
+	"github.com/danielmaier42/claudeq/internal/notify"
 	"github.com/danielmaier42/claudeq/internal/store"
 )
 
@@ -81,6 +87,45 @@ func TestTaskNotificationIsCutToChannelLimitsAndLinkRechecked(t *testing.T) {
 	short := taskNotification(store.Notification{Title: "T", Message: "M", TaskName: "Watch", URL: "https://ok.example/x"})
 	if short.Title != "T" || short.Message != "M\n· from Watch" || short.URL != "https://ok.example/x" {
 		t.Fatalf("short notification altered: %+v", short)
+	}
+}
+
+// The priority reaches the channels, also on a retry out of the outbox, and the
+// inbox. One the daemon does not know (the outbox is a plain file) costs the
+// priority, not the message.
+func TestTaskNotificationKeepsItsPriority(t *testing.T) {
+	fc := clock.NewFake(time.Date(2026, 12, 27, 3, 15, 0, 0, time.UTC))
+	e, st := newTestEngine(t, &stub{}, fc)
+	srv := &pushoverServer{}
+	var down atomic.Bool
+	down.Store(true)
+	pushover := srv.start(t)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		pushover.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	e.SetNotifier(pushoverOnly{notify.Pushover{Token: "tok", UserKey: "usr", URL: front.URL}})
+	e.deliveryLog, e.deliveryErrLog = &bytes.Buffer{}, &bytes.Buffer{}
+
+	queueNotification(t, st, store.Notification{ID: "n1", Title: "Disk full", Message: "M", Priority: "high", QueuedAt: fc.Now()})
+	deliver(e)
+	down.Store(false)
+	fc.Advance(time.Hour)
+	e.retryDeliveries(false)
+	queueNotification(t, st, store.Notification{ID: "n2", Title: "Odd", Message: "M", Priority: "loudest", QueuedAt: fc.Now()})
+	deliver(e)
+
+	titles, priorities := srv.received()
+	if !slices.Equal(titles, []string{"Disk full", "Odd"}) || !slices.Equal(priorities, []string{"1", ""}) {
+		t.Fatalf("pushover received %q with priorities %q", titles, priorities)
+	}
+	entries := inbox(t, st)
+	if len(entries) != 2 || entries[0].Priority != "high" || entries[1].Priority != "" {
+		t.Fatalf("inbox = %+v", entries)
 	}
 }
 

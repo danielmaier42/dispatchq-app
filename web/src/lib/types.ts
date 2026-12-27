@@ -244,6 +244,7 @@ export interface AppNotification {
   kind: NotificationKind
   title: string
   message: string
+  prio?: 'low' | 'high' | 'urgent' // absent = normal
   artifact_id?: string
   run_id?: string
   url?: string

@@ -162,6 +162,11 @@ the user's context — closer to the notification helper and the user's `claude`
 - **ntfy**: daemon posts JSON to a topic on `ntfy.sh` or a self-hosted server (phase 16).
 - **Webhook**: daemon posts a templated JSON body to any URL — Slack, Discord, Home Assistant,
   n8n, or anything else with an incoming webhook (phase 16).
+- **Priority** (`dispatchq notify --prio low|normal|high|urgent`): one level per notification that
+  each channel maps to what it has: Pushover and ntfy priorities, a quiet or an important
+  desktop notification, `{{prio}}` or a marked title on a webhook. DispatchQ's own
+  notifications stay at normal. macOS lets nothing break through a Focus without the
+  time-sensitive entitlement, which needs a Developer ID signature and a provisioning profile.
 - Every channel is read from settings on each send, so an edit takes effect on the next
   notification, not after a daemon restart.
 - Triggers: run failure (FA-35), login/auth problems (FA-38), optional completion/morning

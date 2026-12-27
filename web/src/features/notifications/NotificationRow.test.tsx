@@ -41,4 +41,21 @@ describe('NotificationRow', () => {
     expect(task.className).toContain('shrink')
     expect(task.className).toContain('truncate')
   })
+
+  it('marks a high or urgent notification, and no other', () => {
+    const badges = (prio?: AppNotification['prio']) => {
+      render(
+        <TooltipProvider>
+          <NotificationRow n={{...n, prio}} />
+        </TooltipProvider>,
+      )
+      const found = ['High', 'Urgent'].filter((b) => screen.queryByText(b))
+      cleanup()
+      return found
+    }
+    expect(badges()).toEqual([])
+    expect(badges('low')).toEqual([])
+    expect(badges('high')).toEqual(['High'])
+    expect(badges('urgent')).toEqual(['Urgent'])
+  })
 })

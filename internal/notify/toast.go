@@ -120,7 +120,7 @@ func (t *Toast) Notify(ctx context.Context, n Notification) error {
 	if !ok {
 		return errors.New("windows notification: the toast does not fit on a Windows command line")
 	}
-	setting, perr := t.run(ctx, doc)
+	setting, perr := t.run(ctx, doc, n.Priority)
 	if perr == nil || errors.Is(perr, ErrToastDisabled) {
 		t.setStatus(authorizationFromSetting(setting))
 	}
@@ -214,7 +214,7 @@ func (t *Toast) probe() {
 		}
 		return
 	}
-	setting, perr := t.run(ctx, "")
+	setting, perr := t.run(ctx, "", PriorityNormal)
 	switch {
 	case perr == nil, errors.Is(perr, ErrToastDisabled):
 		t.setStatus(authorizationFromSetting(setting))
@@ -224,16 +224,16 @@ func (t *Toast) probe() {
 }
 
 // run executes toastScript for doc (empty only probes) in Windows PowerShell.
-func (t *Toast) run(ctx context.Context, doc string) (int, error) {
-	args := toastCommand(t.appID(), doc)
+func (t *Toast) run(ctx context.Context, doc string, prio Priority) (int, error) {
+	args := toastCommand(t.appID(), doc, prio)
 	out, err := t.Runner.Run(ctx, args[0], args[1:]...)
 	return parseToastResult(out, err)
 }
 
 // toastCommand is the program and arguments that run toastScript.
-func toastCommand(appID, doc string) []string {
+func toastCommand(appID, doc string, prio Priority) []string {
 	return []string{"powershell.exe", "-NoProfile", "-NonInteractive",
-		"-EncodedCommand", encodeUTF16Base64(toastScript(appID, doc))}
+		"-EncodedCommand", encodeUTF16Base64(toastScript(appID, doc, prio))}
 }
 
 // commandLineLength is the length, in UTF-16 units without the NUL, of the
@@ -258,12 +258,12 @@ func commandLineLength(args []string) int {
 // inbox keeps the link. ok is false only when even that does not fit.
 func toastXMLWithin(appID string, n Notification) (doc string, ok bool) {
 	doc = toastXML(n)
-	if commandLineLength(toastCommand(appID, doc)) <= toastCommandMax {
+	if commandLineLength(toastCommand(appID, doc, n.Priority)) <= toastCommandMax {
 		return doc, true
 	}
 	n.URL = ""
 	doc = toastXML(n)
-	return doc, commandLineLength(toastCommand(appID, doc)) <= toastCommandMax
+	return doc, commandLineLength(toastCommand(appID, doc, n.Priority)) <= toastCommandMax
 }
 
 func (t *Toast) setStatus(s string) {
@@ -341,7 +341,7 @@ func toastXML(n Notification) string {
 		b.WriteString(`"`)
 	}
 	b.WriteString(`><visual><binding template="ToastGeneric"><text hint-maxLines="1">`)
-	b.WriteString(xmlEscape(truncateRunes(n.Title, toastTitleMax)))
+	b.WriteString(xmlEscape(truncateRunes(markedTitle(n), toastTitleMax)))
 	b.WriteString(`</text><text>`)
 	b.WriteString(xmlEscape(truncateRunes(n.Message, toastMessageMax)))
 	b.WriteString(`</text></binding></visual></toast>`)
@@ -369,7 +369,19 @@ func truncateRunes(s string, limit int) string {
 // "ok <setting>" when it showed the toast or only probed, and
 // "disabled <setting>" when Windows is set not to show it. Any exception ends
 // the script with a non-zero exit and the message on stdout.
-func toastScript(appID, doc string) string {
+//
+// A low toast goes to the notification center without popping up. A high or
+// urgent one asks for the "urgent" scenario, which the user can let through Do
+// not disturb. It is documented from build 19041 on, and what an older Windows
+// does with a scenario it does not know is not, so it is only set from there.
+func toastScript(appID, doc string, prio Priority) string {
+	xmlExtra, toastExtra := "", ""
+	switch {
+	case prio == PriorityLow:
+		toastExtra = "\n    $toast.SuppressPopup = $true"
+	case prio.elevated():
+		xmlExtra = "\n    if ([Environment]::OSVersion.Version.Build -ge 19041) { $xml.DocumentElement.SetAttribute('scenario', 'urgent') }"
+	}
 	return fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 function Decode([string]$b) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) }
@@ -382,15 +394,16 @@ try {
   $doc = Decode '%s'
   if ($doc) {
     $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $xml.LoadXml($doc)
-    $notifier.Show((New-Object Windows.UI.Notifications.ToastNotification $xml))
+    $xml.LoadXml($doc)%s
+    $toast = New-Object Windows.UI.Notifications.ToastNotification $xml%s
+    $notifier.Show($toast)
   }
   [Console]::Out.Write("ok $setting")
 } catch {
   [Console]::Out.Write("error " + $_.Exception.Message)
   exit 1
 }
-`, b64UTF8(appID), b64UTF8(doc))
+`, b64UTF8(appID), b64UTF8(doc), xmlExtra, toastExtra)
 }
 
 // parseToastResult reads the script's answer. It returns the notifier setting

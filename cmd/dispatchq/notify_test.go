@@ -10,7 +10,7 @@ func TestBuildNotification(t *testing.T) {
 	now := time.Date(2026, 9, 7, 8, 15, 0, 0, time.UTC)
 	src := runSource{taskID: "watch", taskName: "Prod watch", runID: "20260907T081500-abcd"}
 
-	got, err := buildNotification("  Prod drifted ", "3 commits behind\n", " https://example.com/deploys?env=prod ", src, now)
+	got, err := buildNotification("  Prod drifted ", "3 commits behind\n", " https://example.com/deploys?env=prod ", "", src, now)
 	if err != nil {
 		t.Fatalf("buildNotification: %v", err)
 	}
@@ -18,7 +18,7 @@ func TestBuildNotification(t *testing.T) {
 		t.Fatalf("fields not trimmed/kept: %+v", got)
 	}
 	// A link with characters NSURL rejects raw is percent-encoded on the way in.
-	spaced, err := buildNotification("T", "M", "https://ci.internal/build 4821/über|log", src, now)
+	spaced, err := buildNotification("T", "M", "https://ci.internal/build 4821/über|log", "", src, now)
 	if err != nil || spaced.URL != "https://ci.internal/build%204821/%C3%BCber%7Clog" {
 		t.Fatalf("url not normalized: %q, err %v", spaced.URL, err)
 	}
@@ -30,7 +30,7 @@ func TestBuildNotification(t *testing.T) {
 	}
 
 	// Standalone (no run in the environment): no attribution, still valid.
-	plain, err := buildNotification("T", "M", "", runSource{}, now)
+	plain, err := buildNotification("T", "M", "", "", runSource{}, now)
 	if err != nil || plain.TaskID != "" || plain.TaskName != "" || plain.RunID != "" || plain.URL != "" {
 		t.Fatalf("standalone notification = %+v, err %v", plain, err)
 	}
@@ -41,24 +41,36 @@ func TestBuildNotificationRejectsBadInput(t *testing.T) {
 	cases := []struct {
 		name                 string
 		title, message, link string
-		wantErr              string
+		prio, wantErr        string
 	}{
-		{"missing title", "", "M", "", "--title is required"},
-		{"blank title", "   ", "M", "", "--title is required"},
-		{"missing message", "T", "", "", "--message is required"},
-		{"relative url", "T", "M", "status/page", "http or https"},
-		{"file url", "T", "M", "file:///etc/passwd", "http or https"},
-		{"custom scheme", "T", "M", "x-apple.systempreferences:com.apple.preference", "http or https"},
-		{"scheme without host", "T", "M", "https://", "http or https"},
-		{"unparseable", "T", "M", "http://exa mple.com/%zz", "invalid --url"},
+		{"missing title", "", "M", "", "", "--title is required"},
+		{"blank title", "   ", "M", "", "", "--title is required"},
+		{"missing message", "T", "", "", "", "--message is required"},
+		{"relative url", "T", "M", "status/page", "", "http or https"},
+		{"file url", "T", "M", "file:///etc/passwd", "", "http or https"},
+		{"custom scheme", "T", "M", "x-apple.systempreferences:com.apple.preference", "", "http or https"},
+		{"scheme without host", "T", "M", "https://", "", "http or https"},
+		{"unparseable", "T", "M", "http://exa mple.com/%zz", "", "invalid --url"},
+		{"unknown priority", "T", "M", "", "hihg", "low, normal, high or urgent"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := buildNotification(c.title, c.message, c.link, runSource{}, now)
+			_, err := buildNotification(c.title, c.message, c.link, c.prio, runSource{}, now)
 			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 				t.Fatalf("err = %v, want it to mention %q", err, c.wantErr)
 			}
 		})
+	}
+}
+
+func TestBuildNotificationReadsThePriority(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "normal": "", "low": "low", " High ": "high", "URGENT": "urgent",
+	} {
+		n, err := buildNotification("T", "M", "", in, runSource{}, time.Now())
+		if err != nil || n.Priority != want {
+			t.Errorf("--prio %q = %q, %v, want %q", in, n.Priority, err, want)
+		}
 	}
 }
 

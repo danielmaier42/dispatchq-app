@@ -20,26 +20,32 @@ func cmdNotify(st *store.Store, args []string) error {
 	title := fs.String("title", "", "notification title (required)")
 	message := fs.String("message", "", "notification text (required)")
 	link := fs.String("url", "", "optional http(s) link the notification opens")
+	prio := fs.String("prio", "normal", "how urgent it is: low, normal, high or urgent")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	src := callingRun()
 	now := time.Now()
-	n, err := buildNotification(*title, *message, *link, src, now)
+	n, err := buildNotification(*title, *message, *link, *prio, src, now)
 	if err != nil {
 		return err
 	}
 	if err := st.QueueNotification(n); err != nil {
 		return err
 	}
-	fmt.Printf("queued notification %q\n", n.Title)
+	suffix := ""
+	if n.Priority != "" {
+		suffix = " (" + n.Priority + " priority)"
+	}
+	fmt.Printf("queued notification %q%s\n", n.Title, suffix)
 	return nil
 }
 
 // buildNotification validates the caller's input and assembles the outbox
 // record. Both title and message are required; the link, when given, must be
-// an absolute http or https URL — that is what the channels can open.
-func buildNotification(title, message, link string, src runSource, now time.Time) (store.Notification, error) {
+// an absolute http or https URL — that is what the channels can open. prio is
+// a notify.Priority as the caller wrote it.
+func buildNotification(title, message, link, prio string, src runSource, now time.Time) (store.Notification, error) {
 	title = strings.TrimSpace(title)
 	message = strings.TrimSpace(message)
 	link = strings.TrimSpace(link)
@@ -62,11 +68,16 @@ func buildNotification(title, message, link string, src runSource, now time.Time
 		// rejects the raw forms Go tolerates.
 		link = u.String()
 	}
+	priority, err := notify.ParsePriority(prio)
+	if err != nil {
+		return store.Notification{}, fmt.Errorf("invalid --prio: %w", err)
+	}
 	return store.Notification{
 		ID:       newID("n-", now),
 		Title:    title,
 		Message:  message,
 		URL:      link,
+		Priority: string(priority),
 		TaskID:   src.taskID,
 		TaskName: src.taskName,
 		RunID:    src.runID,

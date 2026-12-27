@@ -15,14 +15,19 @@ import (
 // setting a template instead.
 const DefaultWebhookTemplate = `{"title":"{{title}}","message":"{{message}}","url":"{{url}}","source":"dispatchq"}`
 
+// prioWebhookTemplate is the default body of a notification that is not at
+// normal priority. Only those carry the extra field, so an endpoint that knows
+// the default body sees no change in what it already receives.
+const prioWebhookTemplate = `{"title":"{{title}}","message":"{{message}}","url":"{{url}}","prio":"{{prio}}","source":"dispatchq"}`
+
 // webhookFields are the placeholders a template may use. Anything else is
 // refused when the template is saved: a mistyped {{titel}} would otherwise be
 // posted verbatim for months without anyone noticing.
-var webhookFields = []string{"title", "message", "url"}
+var webhookFields = []string{"title", "message", "url", "prio"}
 
 // webhookPlaceholder matches any {{...}} in a template, so unknown fields can
 // be named in the error rather than silently passed through. The capture
-// group is deliberately wider than the three known field names (letters,
+// group is deliberately wider than the known field names (letters,
 // digits, dot and hyphen) so a mistyped {{title2}} or {{run-id}} is still
 // caught as unknown instead of slipping past this pattern uncaught and being
 // posted to the endpoint verbatim.
@@ -34,8 +39,8 @@ var webhookPlaceholder = regexp.MustCompile(`{{\s*([A-Za-z0-9_.-]*)\s*}}`)
 type Webhook struct {
 	// URL is the endpoint to post to.
 	URL string
-	// Template is the request body, with {{title}}, {{message}} and {{url}}
-	// substituted. Empty uses DefaultWebhookTemplate.
+	// Template is the request body, with {{title}}, {{message}}, {{url}}
+	// and {{prio}} substituted. Empty uses DefaultWebhookTemplate.
 	Template string
 	// Client overrides the HTTP client (for tests). Nil uses a 10s client.
 	Client *http.Client
@@ -66,13 +71,30 @@ func (w Webhook) Deliver(ctx context.Context, n Notification) (string, error) {
 
 // RenderWebhookBody substitutes a notification into a template. Values are
 // escaped as JSON string content, so a message containing quotes or newlines
-// cannot break the body it is placed into.
+// cannot break the body it is placed into. A template that does not use
+// {{prio}} gets a high or urgent notification with its title marked, or its
+// message when it has no title either, so the priority is not lost on a service
+// that only shows text.
 func RenderWebhookBody(template string, n Notification) string {
 	tpl := strings.TrimSpace(template)
 	if tpl == "" {
 		tpl = DefaultWebhookTemplate
+		if n.Priority != PriorityNormal {
+			tpl = prioWebhookTemplate
+		}
 	}
-	values := map[string]string{"title": n.Title, "message": n.Message, "url": n.URL}
+	uses := map[string]bool{}
+	for _, m := range webhookPlaceholder.FindAllStringSubmatch(tpl, -1) {
+		uses[m[1]] = true
+	}
+	values := map[string]string{"title": n.Title, "message": n.Message, "url": n.URL, "prio": n.Priority.String()}
+	switch {
+	case uses["prio"]:
+	case uses["title"]:
+		values["title"] = n.Priority.mark() + n.Title
+	default:
+		values["message"] = n.Priority.mark() + n.Message
+	}
 	return webhookPlaceholder.ReplaceAllStringFunc(tpl, func(match string) string {
 		name := webhookPlaceholder.FindStringSubmatch(match)[1]
 		v, ok := values[name]

@@ -4,6 +4,7 @@ package notify
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -171,5 +172,29 @@ func TestPropVariantLayout(t *testing.T) {
 func TestSetProcessAppID(t *testing.T) {
 	if err := SetProcessAppID(WindowsAppID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Windows PowerShell 5.1 builds the toast for every priority: the script runs
+// as sent, except that it reports the finished toast instead of asking for the
+// notifier's setting (the test app is not registered) and showing it.
+func TestToastScriptAppliesThePriority(t *testing.T) {
+	const setting, show = `[int]$notifier.Setting`, `$notifier.Show($toast)`
+	const report = `[Console]::Out.Write("popup-suppressed=$($toast.SuppressPopup) scenario=$($toast.Content.DocumentElement.GetAttribute('scenario')) ")`
+	for prio, want := range map[Priority]string{
+		PriorityLow:    "popup-suppressed=True scenario= ok 0",
+		PriorityNormal: "popup-suppressed=False scenario= ok 0",
+		PriorityHigh:   "popup-suppressed=False scenario=urgent ok 0",
+		PriorityUrgent: "popup-suppressed=False scenario=urgent ok 0",
+	} {
+		script := toastScript("DispatchQ.Test", toastXML(Notification{Title: "T", Message: "M", Priority: prio}), prio)
+		if strings.Count(script, setting) != 1 || strings.Count(script, show) != 1 {
+			t.Fatalf("the script no longer has the lines this test replaces:\n%s", script)
+		}
+		script = strings.NewReplacer(setting, "0", show, report).Replace(script)
+		out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodeUTF16Base64(script)).Output()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("%s: PowerShell answered %q, %v, want %q", prio, out, err, want)
+		}
 	}
 }

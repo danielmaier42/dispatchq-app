@@ -128,7 +128,7 @@ When something needs the operator's attention right now — a watched condition 
 
 Optional:
   --url "<https://...>"   a link the notification opens when clicked
-  --prio low|high|urgent  how urgent it is (default normal). low arrives without a sound, high breaks through the operator's quiet hours, urgent repeats until acknowledged. Raise it only when the task's instructions ask for it
+  --prio low|high|urgent  how urgent it is (default normal). What it does depends on the channel: on Pushover low is silent, high breaks through quiet hours and urgent repeats until acknowledged, elsewhere it may only mark the title. Raise it only when the task's instructions ask for it
 
 Notes:
   - Use it only when the task's instructions call for it or the finding genuinely warrants an alert; the run's own outcome (success or failure) is announced by dispatchq according to the task's settings, so do not repeat that.

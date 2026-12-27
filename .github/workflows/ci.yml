@@ -62,6 +62,8 @@ jobs:
           check-latest: true
       - name: Check script exit codes under Windows PowerShell
         run: go test ./internal/executor -run '^TestPowerShellScriptExitCode$' -v
+      - name: Check notification priorities under Windows PowerShell
+        run: go test ./internal/notify -run '^TestToastScriptAppliesThePriority$' -v
 
   web:
     runs-on: ubuntu-latest

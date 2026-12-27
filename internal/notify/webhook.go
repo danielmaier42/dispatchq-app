@@ -13,7 +13,12 @@ import (
 // small, self-describing JSON object. Services that expect a particular shape
 // (Slack's "text", Discord's "content", a Home Assistant automation) get it by
 // setting a template instead.
-const DefaultWebhookTemplate = `{"title":"{{title}}","message":"{{message}}","url":"{{url}}","prio":"{{prio}}","source":"dispatchq"}`
+const DefaultWebhookTemplate = `{"title":"{{title}}","message":"{{message}}","url":"{{url}}","source":"dispatchq"}`
+
+// prioWebhookTemplate is the default body of a notification that is not at
+// normal priority. Only those carry the extra field, so an endpoint that knows
+// the default body sees no change in what it already receives.
+const prioWebhookTemplate = `{"title":"{{title}}","message":"{{message}}","url":"{{url}}","prio":"{{prio}}","source":"dispatchq"}`
 
 // webhookFields are the placeholders a template may use. Anything else is
 // refused when the template is saved: a mistyped {{titel}} would otherwise be
@@ -67,20 +72,29 @@ func (w Webhook) Deliver(ctx context.Context, n Notification) (string, error) {
 // RenderWebhookBody substitutes a notification into a template. Values are
 // escaped as JSON string content, so a message containing quotes or newlines
 // cannot break the body it is placed into. A template that does not use
-// {{prio}} gets a high or urgent notification with its title marked, so the
-// priority is not lost on a service that only shows text.
+// {{prio}} gets a high or urgent notification with its title marked, or its
+// message when it has no title either, so the priority is not lost on a service
+// that only shows text.
 func RenderWebhookBody(template string, n Notification) string {
 	tpl := strings.TrimSpace(template)
 	if tpl == "" {
 		tpl = DefaultWebhookTemplate
-	}
-	title := markedTitle(n)
-	for _, m := range webhookPlaceholder.FindAllStringSubmatch(tpl, -1) {
-		if m[1] == "prio" {
-			title = n.Title
+		if n.Priority != PriorityNormal {
+			tpl = prioWebhookTemplate
 		}
 	}
-	values := map[string]string{"title": title, "message": n.Message, "url": n.URL, "prio": n.Priority.String()}
+	uses := map[string]bool{}
+	for _, m := range webhookPlaceholder.FindAllStringSubmatch(tpl, -1) {
+		uses[m[1]] = true
+	}
+	values := map[string]string{"title": n.Title, "message": n.Message, "url": n.URL, "prio": n.Priority.String()}
+	switch {
+	case uses["prio"]:
+	case uses["title"]:
+		values["title"] = n.Priority.mark() + n.Title
+	default:
+		values["message"] = n.Priority.mark() + n.Message
+	}
 	return webhookPlaceholder.ReplaceAllStringFunc(tpl, func(match string) string {
 		name := webhookPlaceholder.FindStringSubmatch(match)[1]
 		v, ok := values[name]

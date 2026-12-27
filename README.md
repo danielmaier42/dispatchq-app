@@ -2511,15 +2511,18 @@ off; the daemon log says so.
 | ntfy | No sound or vibration (2) | Default | High (4) | Max (5) |
 | macOS | Notification Center only, no banner or sound | Default | Title starts with ❗ | Title starts with 🚨 |
 | Windows | Notification center only, no toast | Default | Title starts with ❗; an *important* notification, which you can allow through Do not disturb | Same, with 🚨 |
-| Webhook | `low` in `{{prio}}` | `normal` in `{{prio}}` | `high` in `{{prio}}` | `urgent` in `{{prio}}` |
+| Webhook | `low` in `{{prio}}` | `normal` in `{{prio}}`; DispatchQ's own body has no `prio` field | `high` in `{{prio}}` | `urgent` in `{{prio}}` |
 
-- A webhook template without `{{prio}}` gets the title marked with ❗ or 🚨
-  instead, so a Slack or Discord message shows the priority without a change to
+- A webhook template without `{{prio}}` gets the title (or the message, when it
+  has no `{{title}}`) marked with ❗ or 🚨 instead, so a Slack or Discord message shows the priority without a change to
   the template.
 - On macOS a high or urgent notification does not break through a Focus: macOS
   allows that only to apps signed with an Apple developer certificate, which the
   released DispatchQ is not. To let its notifications through, add DispatchQ to
   the allowed apps of that Focus in System Settings.
+- When macOS does not take a notification from the app itself, it is shown
+  through `osascript` instead, which knows no quiet delivery: a `low` one then
+  appears as a normal banner.
 - The **Notifications** view shows a badge on high and urgent notifications.
 
 ## Data on disk

@@ -47,15 +47,18 @@ func (p Priority) String() string {
 // elevated reports whether p asks for more attention than normal.
 func (p Priority) elevated() bool { return p == PriorityHigh || p == PriorityUrgent }
 
-// markedTitle is n's title with a mark in front for a high or urgent
-// notification, for channels that may show it no differently otherwise.
-func markedTitle(n Notification) string {
-	switch n.Priority {
+// mark is what goes in front of the text of a high or urgent notification on a
+// channel that may show it no differently otherwise.
+func (p Priority) mark() string {
+	switch p {
 	case PriorityHigh:
-		return "❗ " + n.Title
+		return "❗ "
 	case PriorityUrgent:
-		return "🚨 " + n.Title
+		return "🚨 "
 	default:
-		return n.Title
+		return ""
 	}
 }
+
+// markedTitle is n's title with its priority's mark.
+func markedTitle(n Notification) string { return n.Priority.mark() + n.Title }

@@ -58,31 +58,32 @@ func TestPriorityOnNtfy(t *testing.T) {
 }
 
 // A template that places {{prio}} gets the level and the plain title. One that
-// does not (a Slack text) still shows a raised priority, as a mark.
+// does not (a Slack text) still shows a raised priority, as a mark on the title
+// or, without one, on the message. The default body names any priority but
+// normal, whose body stays what it always was.
 func TestPriorityOnAWebhook(t *testing.T) {
 	cases := []struct {
-		prio                 Priority
-		def, custom, spelled string
+		prio                  Priority
+		def                   string
+		custom, bare, spelled string
 	}{
-		{PriorityLow, "low", "T: M", "low T"},
-		{PriorityNormal, "normal", "T: M", "normal T"},
-		{PriorityHigh, "high", "❗ T: M", "high T"},
-		{PriorityUrgent, "urgent", "🚨 T: M", "urgent T"},
+		{PriorityLow, `"prio":"low",`, "T: M", "M", "low T"},
+		{PriorityNormal, "", "T: M", "M", "normal T"},
+		{PriorityHigh, `"prio":"high",`, "❗ T: M", "❗ M", "high T"},
+		{PriorityUrgent, `"prio":"urgent",`, "🚨 T: M", "🚨 M", "urgent T"},
 	}
 	for _, c := range cases {
 		n := Notification{Title: "T", Message: "M", Priority: c.prio}
-		var def map[string]string
-		if err := json.Unmarshal([]byte(RenderWebhookBody("", n)), &def); err != nil {
-			t.Fatalf("%s: default body: %v", c.prio, err)
-		}
-		if def["prio"] != c.def || def["title"] != "T" {
-			t.Errorf("%s: default body = %v", c.prio, def)
-		}
-		if got := RenderWebhookBody(`{{title}}: {{message}}`, n); got != c.custom {
-			t.Errorf("%s: without {{prio}} = %q, want %q", c.prio, got, c.custom)
-		}
-		if got := RenderWebhookBody(`{{ prio }} {{title}}`, n); got != c.spelled {
-			t.Errorf("%s: with {{prio}} = %q, want %q", c.prio, got, c.spelled)
+		for tpl, want := range map[string]string{
+			"":                                  `{"title":"T","message":"M","url":"",` + c.def + `"source":"dispatchq"}`,
+			`{"text":"{{title}}: {{message}}"}`: `{"text":"` + c.custom + `"}`,
+			`{"text":"{{message}}"}`:            `{"text":"` + c.bare + `"}`,
+			`{"text":"{{ prio }} {{title}}"}`:   `{"text":"` + c.spelled + `"}`,
+		} {
+			got := RenderWebhookBody(tpl, n)
+			if got != want || !json.Valid([]byte(got)) {
+				t.Errorf("%s: template %q = %s, want %s", c.prio, tpl, got, want)
+			}
 		}
 	}
 	if err := ValidateWebhook("https://example.com/h", `{"text":"{{title}}","level":"{{prio}}"}`); err != nil {

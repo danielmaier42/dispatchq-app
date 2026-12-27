@@ -206,7 +206,7 @@ var commands = []Command{
 		flag("title", "T", "notification title"),
 		flag("message", "M", "notification text"),
 		flag("url", "U", "http(s) link the notification opens"),
-		flag("prio", "LEVEL", "low (silent), normal (default), high (breaks through quiet hours) or urgent (repeats on Pushover until acknowledged)"),
+		flag("prio", "LEVEL", "low, normal (default), high or urgent; the effect depends on the channel (Pushover: silent, normal, through quiet hours, repeated until acknowledged; the desktop marks high and urgent in the title)"),
 	}, Access: Write, Help: "send a notification over the configured channels"},
 	{Path: []string{"export"}, Args: []Arg{arg("ID")}, Flags: []Flag{
 		pathFlag("out", "where to write the .dispatchq file"),

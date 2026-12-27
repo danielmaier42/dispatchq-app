@@ -280,6 +280,10 @@ const (
 	EventModelRejected EventType = "model_rejected"
 	// EventFailed reports a harness-level failure with a reason.
 	EventFailed EventType = "failed"
+	// EventToolDenied reports one tool call the harness refused because it
+	// needed an approval nobody could give: the run is unattended, so a prompt
+	// that waits for a person is answered with a denial. Detail names the tool.
+	EventToolDenied EventType = "tool_denied"
 )
 
 // Event is one normalized observation from a run's output.

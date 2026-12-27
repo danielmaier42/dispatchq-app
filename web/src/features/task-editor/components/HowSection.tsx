@@ -76,7 +76,11 @@ export function HowSection({
           <ToggleRow
             id="te-skip"
             label="Skip permission prompts"
-            description="Needed for unattended writes."
+            description={
+              form.skipPermissions
+                ? 'Needed for unattended writes.'
+                : 'Off: Claude Code refuses a tool call that needs approval, and the run fails.'
+            }
             checked={form.skipPermissions}
             onCheckedChange={(v) => update({skipPermissions: v})}
           />

@@ -2,6 +2,8 @@ package provider
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielmaier42/claudeq/internal/store"
@@ -26,6 +28,8 @@ type Collector struct {
 	authFailed   bool
 	modelReject  bool
 	failed       bool
+	denied       int      // tool calls refused for want of an approval
+	deniedTools  []string // the tools those calls used, each named once
 	detail       string
 	limitDetail  string // why the pause happened, when it was more than "limit reached"
 	block        Block
@@ -85,6 +89,11 @@ func (c *Collector) Add(ev Event) {
 	case EventFailed:
 		c.failed = true
 		c.noteDetail(ev.Detail)
+	case EventToolDenied:
+		c.denied++
+		if ev.Detail != "" && !slices.Contains(c.deniedTools, ev.Detail) {
+			c.deniedTools = append(c.deniedTools, ev.Detail)
+		}
 	}
 }
 
@@ -120,6 +129,14 @@ func (c *Collector) CompletedRateLimit() bool {
 // outranks a failed or missing result, because the run is resumable rather than
 // broken — but not a result that actually succeeded, which happens when the
 // harness merely reported an approaching limit.
+//
+// A tool call the harness denied for want of an approval fails the run even
+// when the harness itself calls its result a success. Nobody watches an
+// unattended run, so the denial is final: the agent could not do what it
+// needed, and at best explained that in its answer. Reporting that as a
+// success would hide it from the failure watch. A run that failed for a reason
+// of its own keeps that reason; the denials only explain a failure that has
+// none.
 func (c *Collector) Result(exitCode int) Result {
 	res := Result{
 		SessionID:        c.sessionID,
@@ -142,6 +159,9 @@ func (c *Collector) Result(exitCode int) Result {
 		res.Status = store.StatusRateLimited
 		res.Block = c.block
 		res.Message = c.limitDetailOr("rate limit hit; waiting for reset")
+	case c.completed && !c.completedErr && exitCode == 0 && c.denied > 0:
+		res.Status = store.StatusFailed
+		res.Message = c.deniedMessage()
 	case c.completed && !c.completedErr && exitCode == 0:
 		res.Status = store.StatusSuccess
 	case c.failed:
@@ -152,11 +172,28 @@ func (c *Collector) Result(exitCode int) Result {
 		// finish. Not a task failure per se, but the run did not complete.
 		res.Status = store.StatusFailed
 		res.Message = "run was interrupted before completing (the process was terminated — e.g. the daemon stopped)"
+	case c.denied > 0:
+		res.Status = store.StatusFailed
+		res.Message = c.deniedMessage()
 	default:
 		res.Status = store.StatusFailed
 		res.Message = fmt.Sprintf("run failed (exit %d)", exitCode)
 	}
 	return res
+}
+
+// deniedMessage says which tool calls were denied and what lets the job run.
+func (c *Collector) deniedMessage() string {
+	calls := "1 tool call"
+	if c.denied > 1 {
+		calls = fmt.Sprintf("%d tool calls", c.denied)
+	}
+	if len(c.deniedTools) > 0 {
+		calls += " (" + strings.Join(c.deniedTools, ", ") + ")"
+	}
+	return fmt.Sprintf("%s denied %s that needed approval, which nobody can give in an unattended run, "+
+		"so the job could not do its work. Turn on \"Skip permission prompts\" for the job, "+
+		"or allow these tools in %s's own settings.", c.label(), calls, c.label())
 }
 
 // limitDetailOr is the reason the limit event gave for the pause, or fallback

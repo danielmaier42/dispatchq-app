@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielmaier42/claudeq/internal/provider"
 	"github.com/danielmaier42/claudeq/internal/task"
@@ -18,7 +19,7 @@ type catalogAdapter struct {
 	unready  string
 }
 
-func (a catalogAdapter) KnownModels(_ context.Context, inst provider.Instance, _ provider.Host) ([]provider.KnownModel, bool) {
+func (a catalogAdapter) KnownModels(_ context.Context, inst provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, bool) {
 	models, ok := a.catalogs[inst.ID]
 	return models, ok
 }
@@ -64,6 +65,7 @@ func TestEnsureModelKnown(t *testing.T) {
 		pool("both", "codex", "newer"),
 		pool("partly", "codex", "unreadable"),
 		pool("one-ready", "codex", "loggedout", "off"),
+		pool("mixed", "codex", "claude"),
 		pool("none-ready", "loggedout", "off"),
 	})
 	ch := provider.NewChecker(provider.NewRegistry(
@@ -75,7 +77,7 @@ func TestEnsureModelKnown(t *testing.T) {
 				"newer": known("gpt-7-sol"),
 			},
 		},
-		stubAdapter{kind: provider.KindClaudeCode},
+		stubAdapter{kind: provider.KindClaudeCode, health: provider.Health{State: provider.HealthReady}},
 	))
 
 	for _, tc := range []struct {
@@ -97,6 +99,7 @@ func TestEnsureModelKnown(t *testing.T) {
 		{name: "a pool where no member accepts it", task: task.Task{Pool: "both", Model: "sol"},
 			want: `model "sol" is not available on pool "both"; valid models, closest match first: gpt-6.2-sol, gpt-6.1-sol, gpt-7-sol, gpt-6.2-astra`},
 		{name: "a pool with a member that cannot be checked", task: task.Task{Pool: "partly", Model: "sol"}},
+		{name: "a pool of Codex and Claude", task: task.Task{Pool: "mixed", Model: "opus"}},
 		{name: "a pool whose other members cannot run", task: task.Task{Pool: "one-ready", Model: "sol"}, want: `pool "one-ready"`},
 		{name: "a pool without a member that can run", task: task.Task{Pool: "none-ready", Model: "sol"}},
 	} {
@@ -131,5 +134,39 @@ func TestClosestFirst(t *testing.T) {
 		if len(got) != len(catalog) || !slices.Equal(got[:len(tc.want)], tc.want) {
 			t.Errorf("closestFirst(%q) = %v, want it to start with %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// deadlineAdapter records the deadline each check was given.
+type deadlineAdapter struct {
+	stubAdapter
+	seen *[]time.Time
+}
+
+func (a deadlineAdapter) KnownModels(ctx context.Context, _ provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, bool) {
+	deadline, _ := ctx.Deadline()
+	*a.seen = append(*a.seen, deadline)
+	return known("m"), true
+}
+
+// TestEnsureModelKnownSharesOneDeadline: a hanging CLI must not hold up a save
+// once per pool member.
+func TestEnsureModelKnownSharesOneDeadline(t *testing.T) {
+	set, err := provider.NewSet("a", []provider.Instance{
+		{ID: "a", Kind: provider.KindCodex, Enabled: true}, {ID: "b", Kind: provider.KindCodex, Enabled: true},
+	})
+	if err != nil {
+		t.Fatalf("NewSet: %v", err)
+	}
+	set = set.WithPools([]provider.Pool{{ID: "p", Members: []provider.PoolMember{{ProviderID: "a"}, {ProviderID: "b"}}}})
+	var seen []time.Time
+	ch := provider.NewChecker(provider.NewRegistry(deadlineAdapter{stubAdapter{kind: provider.KindCodex}, &seen}))
+
+	latest := time.Now().Add(provider.CheckTimeout + time.Minute)
+	if err := EnsureModelKnown(context.Background(), set, ch, task.Task{Pool: "p", Model: "x"}); err == nil {
+		t.Fatal("want the model refused")
+	}
+	if len(seen) != 2 || seen[0].IsZero() || !seen[0].Equal(seen[1]) || seen[0].After(latest) {
+		t.Fatalf("deadlines = %v, want one shared by both members", seen)
 	}
 }

@@ -133,12 +133,7 @@ func cmdImport(st *store.Store, args []string) error {
 		return err
 	}
 	// Whatever the task ended up pointing at still has to be able to run it.
-	if !t.IsScript() {
-		if err := ensureRunnable(st, t.Provider, t.Pool); err != nil {
-			return err
-		}
-	}
-	if err := ensureModelKnown(st, t); err != nil {
+	if err := ensureRunnable(st, t); err != nil {
 		return err
 	}
 	t, err = app.ImportTask(st, t)

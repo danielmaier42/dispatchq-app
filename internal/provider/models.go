@@ -2,11 +2,11 @@ package provider
 
 import "context"
 
-// KnownModel is one model a harness is certain to accept.
+// KnownModel is one model of a harness's authoritative catalog.
 type KnownModel struct {
 	ID string
-	// Hidden marks a model that is accepted but not worth suggesting, such as
-	// one the harness keeps for its own use or no longer offers.
+	// Hidden marks a model the harness accepts but does not offer in its own
+	// model picker, so it is not suggested here either.
 	Hidden bool
 }
 
@@ -19,15 +19,16 @@ type KnownModel struct {
 // opencode does not either: a project's own opencode.json can add models that
 // `opencode models` does not list from anywhere else.
 type ModelVerifier interface {
-	// KnownModels returns every model the instance accepts, the provider's own
-	// preferred order first. It reports false whenever the list is not a live,
-	// complete answer. It must never consume model usage.
-	KnownModels(ctx context.Context, inst Instance, h Host) ([]KnownModel, bool)
+	// KnownModels returns every model the instance accepts for a run in workDir
+	// (as the task stores it), in the harness's own order. It reports false
+	// whenever the list is not a live, complete answer. It must never consume
+	// model usage.
+	KnownModels(ctx context.Context, inst Instance, h Host, workDir string) ([]KnownModel, bool)
 }
 
-// KnownModels returns every model the instance accepts, or false when that
+// KnownModels returns every model the instance accepts in workDir, or false when that
 // cannot be said for certain and a name must be taken as it is.
-func (c *Checker) KnownModels(ctx context.Context, inst Instance) ([]KnownModel, bool) {
+func (c *Checker) KnownModels(ctx context.Context, inst Instance, workDir string) ([]KnownModel, bool) {
 	ad, err := c.Registry.Lookup(inst.Kind)
 	if err != nil {
 		return nil, false
@@ -40,5 +41,5 @@ func (c *Checker) KnownModels(ctx context.Context, inst Instance) ([]KnownModel,
 	if err != nil {
 		return nil, false
 	}
-	return verifier.KnownModels(ctx, inst, host)
+	return verifier.KnownModels(ctx, inst, host, workDir)
 }

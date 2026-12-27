@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/danielmaier42/claudeq/internal/app"
+	"github.com/danielmaier42/claudeq/internal/bundle"
 	"github.com/danielmaier42/claudeq/internal/executor"
 	"github.com/danielmaier42/claudeq/internal/provider"
 	"github.com/danielmaier42/claudeq/internal/store"
@@ -16,7 +17,7 @@ import (
 // catalogAdapter is a ready harness that accepts exactly two models.
 type catalogAdapter struct{ stubAdapter }
 
-func (catalogAdapter) KnownModels(context.Context, provider.Instance, provider.Host) ([]provider.KnownModel, bool) {
+func (catalogAdapter) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, bool) {
 	return []provider.KnownModel{{ID: "gpt-6.2-astra"}, {ID: "gpt-6.2-sol"}}, true
 }
 
@@ -89,11 +90,7 @@ func TestNewTasksAreRefusedForAnUnknownModel(t *testing.T) {
 func TestQueueChecksTheInheritedProvider(t *testing.T) {
 	withCatalog(t)
 	st := newTestStore(t)
-	if err := app.AddProvider(st, newProviderChecker().Registry, provider.Instance{
-		ID: "second", Kind: provider.KindClaudeCode, Name: "second", Enabled: true,
-	}); err != nil {
-		t.Fatalf("AddProvider: %v", err)
-	}
+	addSecondProvider(t, st)
 	t.Setenv(executor.EnvParentTask, `{"id":"parent","name":"Parent","provider":"second","working_dir":"/r"}`)
 	err := cmdQueue(st, []string{"--prompt", "p", "--model", "sol"})
 	wantModelRefused(t, err)
@@ -144,5 +141,55 @@ func TestEditorDocumentChecksAChosenModel(t *testing.T) {
 	wantModelRefused(t, applyEditedDoc(st, orig, before, after))
 	if got := storedTasks(t, st)[0]; got.Model != orig.Model {
 		t.Fatalf("model = %q, want it unchanged", got.Model)
+	}
+}
+
+// addSecondProvider configures another instance of the stub harness.
+func addSecondProvider(t *testing.T, st *store.Store) {
+	t.Helper()
+	if err := app.AddProvider(st, newProviderChecker().Registry, provider.Instance{
+		ID: "second", Kind: provider.KindClaudeCode, Name: "second", Enabled: true,
+	}); err != nil {
+		t.Fatalf("AddProvider: %v", err)
+	}
+}
+
+// TestEditProviderAloneDropsTheModel: the old provider's model is cleared, so
+// there is nothing to refuse.
+func TestEditProviderAloneDropsTheModel(t *testing.T) {
+	withCatalog(t)
+	st := newTestStore(t)
+	addSecondProvider(t, st)
+	stale := baseTask()
+	stale.Model = "gone"
+	if err := app.AddTask(st, stale); err != nil {
+		t.Fatal(err)
+	}
+	wantModelRefused(t, cmdEdit(st, []string{"nightly", "--provider", "second", "--model", "sol"}))
+	if err := cmdEdit(st, []string{"nightly", "--provider", "second"}); err != nil {
+		t.Fatalf("edit --provider: %v", err)
+	}
+	if got := storedTasks(t, st)[0]; got.Provider != "second" || got.Model != "" {
+		t.Fatalf("task = %+v, want the new provider and its default model", got)
+	}
+}
+
+func TestImportProviderChecksTheModelThere(t *testing.T) {
+	withCatalog(t)
+	st := newTestStore(t)
+	addSecondProvider(t, st)
+	path := writeBundle(t, bundle.ProviderHint{Kind: store.DefaultProviderKind, Model: "gone"})
+
+	err := cmdImport(st, []string{path, "--provider", "second", "--model", "sol"})
+	wantModelRefused(t, err)
+	if !strings.Contains(err.Error(), `provider "second"`) {
+		t.Fatalf("err = %v, want the named provider", err)
+	}
+	// Without --model the exporter's model stays behind.
+	if err := cmdImport(st, []string{path, "--provider", "second"}); err != nil {
+		t.Fatalf("import --provider: %v", err)
+	}
+	if got := storedTasks(t, st); len(got) != 1 || got[0].Provider != "second" || got[0].Model != "" {
+		t.Fatalf("tasks = %+v, want one on the new provider's default model", got)
 	}
 }

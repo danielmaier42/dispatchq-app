@@ -3,11 +3,13 @@ package codex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielmaier42/claudeq/internal/provider"
 )
@@ -26,88 +28,138 @@ func (p modelProber) Probe(_ context.Context, c provider.Command) ([]byte, error
 
 func signedIn() modelProber {
 	return modelProber{
-		"login status":           "Logged in using ChatGPT\n",
-		"debug models":           `{"models":[{"slug":"gpt-7-sol","visibility":"list"},{"slug":"gpt-reserve","visibility":"hide"}]}`,
-		"debug models --bundled": `{"models":[{"slug":"gpt-7-sol","visibility":"list"},{"slug":"gpt-5.5","visibility":"list"}]}`,
+		"login status": "Logged in using ChatGPT\n",
+		"debug models": `{"models":[{"slug":"gpt-7-sol","visibility":"list"},{"slug":"gpt-reserve","visibility":"hide"}]}`,
 	}
 }
 
-func clearEndpointEnv(t *testing.T) {
+// liveInstance is an instance whose Codex fetched the catalog age ago.
+func liveInstance(t *testing.T, catalog string, age time.Duration) provider.Instance {
 	t.Helper()
 	for _, name := range endpointEnv {
 		t.Setenv(name, "")
 	}
+	inst := isolated(t, fakeBinary(t))
+	cache := fmt.Sprintf(`{"fetched_at":%q,%s`, time.Now().Add(-age).UTC().Format(time.RFC3339Nano), strings.TrimPrefix(catalog, "{"))
+	writeFile(t, filepath.Join(inst.ConfigDir, modelsCacheFile), cache)
+	return inst
 }
 
-func TestKnownModelsJoinsBothCatalogs(t *testing.T) {
-	clearEndpointEnv(t)
-	got, ok := newAdapter("").KnownModels(context.Background(), isolated(t, fakeBinary(t)), provider.NativeHost{Prober: signedIn()})
-	want := []provider.KnownModel{{ID: "gpt-7-sol"}, {ID: "gpt-reserve", Hidden: true}, {ID: "gpt-5.5", Hidden: true}}
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestKnownModelsIsTheLiveCatalog(t *testing.T) {
+	p := signedIn()
+	inst := liveInstance(t, p["debug models"], time.Minute)
+	got, ok := newAdapter("").KnownModels(context.Background(), inst, provider.NativeHost{Prober: p}, t.TempDir())
+	want := []provider.KnownModel{{ID: "gpt-7-sol"}, {ID: "gpt-reserve", Hidden: true}}
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %+v, %t, want %+v", got, ok, want)
 	}
 }
 
-// TestKnownModelsFollowsAnUpdatedCLI: the suggestion list is remembered for the
-// daemon's lifetime, but a stale list must never refuse a new model.
-func TestKnownModelsFollowsAnUpdatedCLI(t *testing.T) {
-	clearEndpointEnv(t)
-	a, inst, p := newAdapter(""), isolated(t, fakeBinary(t)), signedIn()
+// TestKnownModelsFollowsAnUpdatedCatalog: the suggestion list is remembered for
+// the daemon's lifetime, but a stale list must never refuse a new model.
+func TestKnownModelsFollowsAnUpdatedCatalog(t *testing.T) {
+	a, p := newAdapter(""), signedIn()
 	h := provider.NativeHost{Prober: p}
+	inst := liveInstance(t, p["debug models"], time.Minute)
 	a.ListModels(context.Background(), inst, h)
-	a.KnownModels(context.Background(), inst, h)
+	a.KnownModels(context.Background(), inst, h, t.TempDir())
+
 	p["debug models"] = `{"models":[{"slug":"gpt-8-sol"}]}`
-	got, ok := a.KnownModels(context.Background(), inst, h)
+	inst.ConfigDir = liveInstance(t, p["debug models"], 0).ConfigDir
+	got, ok := a.KnownModels(context.Background(), inst, h, t.TempDir())
 	if !ok || got[0].ID != "gpt-8-sol" {
 		t.Fatalf("models = %+v, %t, want the updated catalog", got, ok)
 	}
 }
 
 func TestKnownModelsClaimsNothingItCannotProve(t *testing.T) {
-	answer := func(args, out string) func(modelProber) {
-		return func(p modelProber) { p[args] = out }
-	}
-	fails := func(args string) func(modelProber) {
-		return func(p modelProber) { delete(p, args) }
-	}
+	const local = `model_provider = "local"`
 	for _, tc := range []struct {
-		name   string
-		change func(modelProber)
-		config string
-		env    map[string]string
+		name  string
+		setup func(t *testing.T, p modelProber, inst *provider.Instance, workDir string)
 	}{
-		{name: "an API key login", change: answer("login status", "Logged in using an API key - sk-***")},
-		{name: "a login that cannot be read", change: fails("login status")},
-		{name: "no refreshed catalog", change: fails("debug models")},
-		{name: "no bundled catalog", change: fails("debug models --bundled")},
-		{name: "an empty catalog", change: answer("debug models", `{"models":[]}`)},
-		{name: "an unparseable catalog", change: answer("debug models", "not json")},
-		{name: "a custom model provider", config: `model_provider = "local"`},
-		{name: "a profile", config: `profile = "work"`},
-		{name: "a custom endpoint", config: `openai_base_url = "http://127.0.0.1:1234/v1"`},
-		{name: "a broken configuration", config: `model_provider = `},
-		{name: "an API key in the instance's environment", env: map[string]string{"CODEX_API_KEY": "k"}},
+		{"an API key login", func(_ *testing.T, p modelProber, _ *provider.Instance, _ string) {
+			p["login status"] = "Logged in using an API key - sk-***"
+		}},
+		{"a login that cannot be read", func(_ *testing.T, p modelProber, _ *provider.Instance, _ string) {
+			delete(p, "login status")
+		}},
+		{"no catalog", func(_ *testing.T, p modelProber, _ *provider.Instance, _ string) {
+			delete(p, "debug models")
+		}},
+		{"an unparseable catalog", func(_ *testing.T, p modelProber, _ *provider.Instance, _ string) {
+			p["debug models"] = "not json"
+		}},
+		{"an empty catalog", func(t *testing.T, p modelProber, inst *provider.Instance, _ string) {
+			p["debug models"] = `{"models":[]}`
+			inst.ConfigDir = liveInstance(t, p["debug models"], 0).ConfigDir
+		}},
+		// Codex prints its bundled list, successfully, when it cannot fetch one.
+		{"a catalog that was never fetched", func(t *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			if err := os.Remove(filepath.Join(inst.ConfigDir, modelsCacheFile)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a catalog that could not be refreshed", func(t *testing.T, p modelProber, inst *provider.Instance, _ string) {
+			inst.ConfigDir = liveInstance(t, p["debug models"], time.Hour).ConfigDir
+		}},
+		{"a bundled list instead of another account's cache", func(_ *testing.T, p modelProber, _ *provider.Instance, _ string) {
+			p["debug models"] = `{"models":[{"slug":"gpt-7-sol"}]}`
+		}},
+		{"a custom model provider", func(t *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			writeFile(t, filepath.Join(inst.ConfigDir, "config.toml"), local)
+		}},
+		{"a profile", func(t *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			writeFile(t, filepath.Join(inst.ConfigDir, "config.toml"), `profile = "work"`)
+		}},
+		{"a custom endpoint", func(t *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			writeFile(t, filepath.Join(inst.ConfigDir, "config.toml"), `openai_base_url = "http://127.0.0.1:1234/v1"`)
+		}},
+		{"a broken configuration", func(t *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			writeFile(t, filepath.Join(inst.ConfigDir, "config.toml"), `model_provider = `)
+		}},
+		{"a project with a model provider", func(t *testing.T, _ modelProber, _ *provider.Instance, workDir string) {
+			writeFile(t, filepath.Join(workDir, ".codex", "config.toml"), local)
+		}},
+		{"a parent folder with a profile", func(t *testing.T, _ modelProber, _ *provider.Instance, workDir string) {
+			writeFile(t, filepath.Join(filepath.Dir(workDir), ".codex", "config.toml"), `profile = "work"`)
+		}},
+		{"an API key in the instance's environment", func(_ *testing.T, _ modelProber, inst *provider.Instance, _ string) {
+			inst.Env = map[string]string{"CODEX_API_KEY": "k"}
+		}},
+		{"an API key in the process environment", func(t *testing.T, _ modelProber, _ *provider.Instance, _ string) {
+			t.Setenv("CODEX_API_KEY", "k")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clearEndpointEnv(t)
-			p, inst := signedIn(), isolated(t, fakeBinary(t))
-			inst.Env = tc.env
-			if tc.change != nil {
-				tc.change(p)
-			}
-			if err := os.WriteFile(filepath.Join(inst.ConfigDir, "config.toml"), []byte(tc.config), 0o600); err != nil {
-				t.Fatalf("write config: %v", err)
-			}
-			if got, ok := newAdapter("").KnownModels(context.Background(), inst, provider.NativeHost{Prober: p}); ok {
+			p := signedIn()
+			inst := liveInstance(t, p["debug models"], time.Minute)
+			workDir := filepath.Join(t.TempDir(), "project")
+			tc.setup(t, p, &inst, workDir)
+			if got, ok := newAdapter("").KnownModels(context.Background(), inst, provider.NativeHost{Prober: p}, workDir); ok {
 				t.Fatalf("models = %+v, want no claim", got)
 			}
 		})
 	}
-	t.Run("an API key in the process environment", func(t *testing.T) {
-		clearEndpointEnv(t)
-		t.Setenv("CODEX_API_KEY", "k")
-		if _, ok := newAdapter("").KnownModels(context.Background(), isolated(t, fakeBinary(t)), provider.NativeHost{Prober: signedIn()}); ok {
-			t.Fatal("want no claim")
-		}
-	})
+}
+
+// TestKnownModelsAcceptsAHarmlessProjectConfiguration: a project that only sets
+// something else is still checked.
+func TestKnownModelsAcceptsAHarmlessProjectConfiguration(t *testing.T) {
+	p := signedIn()
+	inst, workDir := liveInstance(t, p["debug models"], time.Minute), t.TempDir()
+	writeFile(t, filepath.Join(workDir, ".codex", "config.toml"), `sandbox_mode = "read-only"`)
+	if _, ok := newAdapter("").KnownModels(context.Background(), inst, provider.NativeHost{Prober: p}, workDir); !ok {
+		t.Fatal("want the catalog")
+	}
 }

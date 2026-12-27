@@ -16,7 +16,8 @@ import (
 //
 // Whatever cannot be checked is accepted: a harness without an authoritative
 // catalog (see provider.ModelVerifier), a catalog that could not be read, an
-// empty model (the provider's default), and a script job, which has no model.
+// empty model (the provider's default), and a script job, which has no model. So
+// is a model whose check takes longer than provider.CheckTimeout in all.
 //
 // A pool runs the task on whichever member is free, so its model is refused only
 // when every member that can run was checked and none accepts it.
@@ -24,12 +25,14 @@ func EnsureModelKnown(ctx context.Context, set provider.Set, ch *provider.Checke
 	if t.Model == "" || t.IsScript() {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, provider.CheckTimeout)
+	defer cancel()
 	target, members := modelTarget(set, t)
 	var valid []string
 	for _, inst := range members {
-		models, ok := ch.KnownModels(ctx, inst)
+		models, ok := ch.KnownModels(ctx, inst, t.WorkingDir)
 		if !ok {
-			if t.Pool != "" && ch.Check(ctx, inst).KnownUnready() {
+			if t.Pool != "" && ctx.Err() == nil && ch.Check(ctx, inst).KnownUnready() {
 				continue // the pool passes it over, so it has no say
 			}
 			return nil

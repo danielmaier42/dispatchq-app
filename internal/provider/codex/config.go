@@ -78,12 +78,17 @@ func ownInstructions(h provider.Host, inst provider.Instance) string {
 
 // readConfigFile reads the instance's config.toml where the instance runs.
 func readConfigFile(ctx context.Context, h provider.Host, inst provider.Instance) ([]byte, error) {
+	return readHomeFile(ctx, h, inst, "config.toml", configFileLimit)
+}
+
+// readHomeFile reads a file of the instance's Codex home where the instance runs.
+func readHomeFile(ctx context.Context, h provider.Host, inst provider.Instance, name string, limit int64) ([]byte, error) {
 	if h == nil || h.Execution().IsNative() {
 		home := configHome(inst.ConfigDir)
 		if home == "" {
 			return nil, errors.New("the Codex configuration directory is unknown")
 		}
-		return os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // the instance's own configuration directory
+		return os.ReadFile(filepath.Join(home, name)) //nolint:gosec // the instance's own configuration directory
 	}
 	home := inst.ConfigDir
 	if home == "" {
@@ -91,7 +96,7 @@ func readConfigFile(ctx context.Context, h provider.Host, inst provider.Instance
 	}
 	ctx, cancel := context.WithTimeout(ctx, provider.ProbeTimeout)
 	defer cancel()
-	return h.ReadFile(ctx, path.Join(home, "config.toml"), configFileLimit)
+	return h.ReadFile(ctx, path.Join(home, name), limit)
 }
 
 // developerInstructions combines dispatchq's run contract with whatever the

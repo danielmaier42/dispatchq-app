@@ -14,7 +14,7 @@ import (
 // catalogStub is a ready harness that accepts exactly one model.
 type catalogStub struct{ stubAdapter }
 
-func (catalogStub) KnownModels(context.Context, provider.Instance, provider.Host) ([]provider.KnownModel, bool) {
+func (catalogStub) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, bool) {
 	return []provider.KnownModel{{ID: "gpt-6.2-sol"}}, true
 }
 

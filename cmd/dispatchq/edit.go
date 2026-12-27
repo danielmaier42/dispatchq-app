@@ -144,24 +144,11 @@ func cmdEdit(st *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Only a move to another provider is checked; every other edit goes through
-	// whatever state the current provider is in, because that edit may be how the
-	// operator is fixing it. A job that is (or becomes) a script has no provider
-	// to check — the edit is refused by validation instead.
-	if patch.has("provider") || patch.has("pool") {
-		cur, err := findTask(st, id)
-		if err != nil {
-			return err
-		}
-		if patch.targetKind(cur.Kind) != task.KindScript {
-			if err := ensureRunnable(st, patch.provider, patch.pool); err != nil {
-				return err
-			}
-		}
-	}
-	// The same goes for the model: it is checked when the edit chooses it or
-	// what it runs on, never when the edit is about something else.
-	if patch.has("model") || patch.has("provider") || patch.has("pool") {
+	// Only a move to another provider or model is checked; every other edit goes
+	// through whatever state the current provider is in, because that edit may be
+	// how the operator is fixing it.
+	moves := patch.has("provider") || patch.has("pool")
+	if moves || patch.has("model") {
 		cur, err := findTask(st, id)
 		if err != nil {
 			return err
@@ -170,7 +157,11 @@ func cmdEdit(st *store.Store, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := ensureModelKnown(st, edited); err != nil {
+		check := ensureModelKnown
+		if moves {
+			check = ensureRunnable
+		}
+		if err := check(st, edited); err != nil {
 			return err
 		}
 	}
@@ -330,15 +321,6 @@ type taskPatch struct {
 }
 
 func (p taskPatch) has(name string) bool { return p.set[name] }
-
-// targetKind is the kind the task has once the patch is applied: the one the
-// patch names, or the one it already had.
-func (p taskPatch) targetKind(current task.Kind) task.Kind {
-	if p.has("kind") {
-		return task.Kind(p.kind)
-	}
-	return current
-}
 
 // parseTaskPatch parses the edit flags. readFile resolves --prompt-file; it is
 // injected so the parsing stays testable without touching the filesystem.

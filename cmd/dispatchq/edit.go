@@ -159,6 +159,21 @@ func cmdEdit(st *store.Store, args []string) error {
 			}
 		}
 	}
+	// The same goes for the model: it is checked when the edit chooses it or
+	// what it runs on, never when the edit is about something else.
+	if patch.has("model") || patch.has("provider") || patch.has("pool") {
+		cur, err := findTask(st, id)
+		if err != nil {
+			return err
+		}
+		edited, err := patch.apply(cur)
+		if err != nil {
+			return err
+		}
+		if err := ensureModelKnown(st, edited); err != nil {
+			return err
+		}
+	}
 	if err := app.EditTask(st, id, func(t *task.Task) error {
 		edited, err := patch.apply(*t)
 		if err != nil {
@@ -632,6 +647,11 @@ func applyEditedDoc(st *store.Store, orig task.Task, before, after []byte) error
 	edited, err := decodeTaskDoc(after, orig)
 	if err != nil {
 		return err
+	}
+	if app.ModelChoiceChanged(orig, edited) {
+		if err := ensureModelKnown(st, edited); err != nil {
+			return err
+		}
 	}
 	return app.EditTask(st, orig.ID, func(t *task.Task) error {
 		current, err := encodeTaskDoc(*t)

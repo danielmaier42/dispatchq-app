@@ -138,6 +138,9 @@ func cmdImport(st *store.Store, args []string) error {
 			return err
 		}
 	}
+	if err := ensureModelKnown(st, t); err != nil {
+		return err
+	}
 	t, err = app.ImportTask(st, t)
 	if err != nil {
 		return err

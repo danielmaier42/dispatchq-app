@@ -320,6 +320,9 @@ func cmdAdd(st *store.Store, args []string) error {
 			return err
 		}
 	}
+	if err := ensureModelKnown(st, t); err != nil {
+		return err
+	}
 	if err := app.AddTask(st, t); err != nil {
 		return err
 	}
@@ -358,6 +361,18 @@ func ensureRunnable(st *store.Store, providerID, poolID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), providerCheckTimeout)
 	defer cancel()
 	return app.EnsureTaskTarget(ctx, set, newProviderChecker(), providerID, poolID)
+}
+
+// ensureModelKnown refuses a task whose model its provider is certain not to
+// accept (see app.EnsureModelKnown).
+func ensureModelKnown(st *store.Store, t task.Task) error {
+	set, err := app.Providers(st)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), providerCheckTimeout)
+	defer cancel()
+	return app.EnsureModelKnown(ctx, set, newProviderChecker(), t)
 }
 
 // queueOpts are the caller-supplied parts of `dispatchq queue`. Everything not
@@ -453,6 +468,9 @@ func cmdQueue(st *store.Store, args []string) error {
 				if err := ensureRunnable(st, t.Provider, t.Pool); err != nil {
 					return err
 				}
+			}
+			if err := ensureModelKnown(st, t); err != nil {
+				return err
 			}
 		}
 		if err := app.AddTask(st, t); err != nil {

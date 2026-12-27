@@ -82,8 +82,8 @@ func (a *Adapter) CheckHealth(ctx context.Context, inst provider.Instance, h pro
 }
 
 // bundledModels is the fallback catalog: the two models the spike saw Codex
-// bundle. It is a suggestion list, never validation — a model dispatchq has never
-// heard of is passed to the harness unchanged.
+// bundle. It is a suggestion list, never validation: KnownModels, which is what a
+// task's model is checked against, does not use it.
 var bundledModels = []provider.Model{
 	{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
 	{ID: "gpt-6-astra", Label: "GPT-6 Astra"},
@@ -94,6 +94,7 @@ type modelCatalog struct {
 	Models []struct {
 		Slug        string `json:"slug"`
 		DisplayName string `json:"display_name"`
+		Visibility  string `json:"visibility"`
 	} `json:"models"`
 }
 

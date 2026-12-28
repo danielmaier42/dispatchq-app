@@ -169,6 +169,11 @@ describe('source file', () => {
   it('files a source_file refusal under the file field', () => {
     expect(fieldForError('invalid task: source_file "x" must be an absolute path')).toBe('sourceFile')
   })
+  it('files a refused model under the model, although the message names the provider', () => {
+    expect(fieldForError('model "sol" is not available on provider "codex"; valid models: gpt-6.2-sol')).toBe('model')
+    expect(fieldForError('model "sol" is not available on pool "work"; valid models: gpt-6.2-sol')).toBe('model')
+    expect(fieldForError('provider "codex" is not ready: not logged in')).toBe('target')
+  })
 })
 
 describe('FIELD_ORDER', () => {

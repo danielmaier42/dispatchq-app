@@ -313,12 +313,8 @@ func cmdAdd(st *store.Store, args []string) error {
 	if err := t.Validate(); err != nil {
 		return err
 	}
-	// A script job runs no harness, so nothing about the providers can stop it
-	// from being filed — which is half the point of having one.
-	if !t.IsScript() {
-		if err := ensureRunnable(st, t.Provider, t.Pool); err != nil {
-			return err
-		}
+	if err := ensureRunnable(st, t); err != nil {
+		return err
 	}
 	if err := app.AddTask(st, t); err != nil {
 		return err
@@ -346,18 +342,52 @@ func cliRegistry() *provider.Registry {
 }
 
 // ensureRunnable refuses to file work for a provider (or a pool none of whose
-// members) can run it. The point of the queue is unattended execution, so a
-// job whose harness is missing or logged out is rejected here — while someone
-// is looking at the terminal — rather than failing at three in the morning. An
-// empty provider id and no pool means the default provider.
-func ensureRunnable(st *store.Store, providerID, poolID string) error {
+// members) can run it, or with a model it is certain not to accept. The point of
+// the queue is unattended execution, so such a job is rejected here, while
+// someone is looking at the terminal, rather than failing at three in the
+// morning. No provider and no pool means the default provider. A script job runs
+// no harness, so nothing about the providers can stop it from being filed, which
+// is half the point of having one.
+func ensureRunnable(st *store.Store, t task.Task) error {
+	if t.IsScript() {
+		return nil
+	}
+	return checkTask(st, func(ctx context.Context, set provider.Set, ch *provider.Checker) error {
+		if err := app.EnsureTaskTarget(ctx, set, ch, t.Provider, t.Pool); err != nil {
+			return err
+		}
+		return checkModel(ctx, set, ch, t)
+	})
+}
+
+// ensureModelKnown is the model half of ensureRunnable, for an edit that leaves
+// the task where it runs.
+func ensureModelKnown(st *store.Store, t task.Task) error {
+	return checkTask(st, func(ctx context.Context, set provider.Set, ch *provider.Checker) error {
+		return checkModel(ctx, set, ch, t)
+	})
+}
+
+// checkModel is app.EnsureModelKnown for a terminal: a model that is accepted
+// although its check failed is pointed out on stderr.
+func checkModel(ctx context.Context, set provider.Set, ch *provider.Checker, t task.Task) error {
+	unchecked, err := app.EnsureModelKnown(ctx, set, ch, t)
+	if unchecked != "" {
+		fmt.Fprintln(os.Stderr, "warning: "+unchecked)
+	}
+	return err
+}
+
+// checkTask runs a check against the configured providers, within
+// providerCheckTimeout.
+func checkTask(st *store.Store, check func(context.Context, provider.Set, *provider.Checker) error) error {
 	set, err := app.Providers(st)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), providerCheckTimeout)
 	defer cancel()
-	return app.EnsureTaskTarget(ctx, set, newProviderChecker(), providerID, poolID)
+	return check(ctx, set, newProviderChecker())
 }
 
 // queueOpts are the caller-supplied parts of `dispatchq queue`. Everything not
@@ -449,10 +479,8 @@ func cmdQueue(st *store.Store, args []string) error {
 		if attempt == 0 {
 			// Checked once per call, not once per id retry: the provider does not
 			// become ready between two attempts a microsecond apart.
-			if !t.IsScript() {
-				if err := ensureRunnable(st, t.Provider, t.Pool); err != nil {
-					return err
-				}
+			if err := ensureRunnable(st, t); err != nil {
+				return err
 			}
 		}
 		if err := app.AddTask(st, t); err != nil {

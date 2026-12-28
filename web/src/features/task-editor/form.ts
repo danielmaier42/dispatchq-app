@@ -31,7 +31,7 @@ export interface TaskForm {
 }
 
 export type FieldKey =
-  'name' | 'group' | 'prompt' | 'sourceFile' | 'workingDir' | 'fixedAt' | 'cron' | 'target'
+  'name' | 'group' | 'prompt' | 'sourceFile' | 'workingDir' | 'fixedAt' | 'cron' | 'target' | 'model'
 export type FieldErrors = Partial<Record<FieldKey, string>>
 
 // The order the fields appear in the editor, so the first complaint is the one
@@ -46,6 +46,7 @@ export const FIELD_ORDER: FieldKey[] = [
   'sourceFile',
   'workingDir',
   'target',
+  'model',
 ]
 
 // The daemon's limit (task.MaxGroupLen): a group name is a section header.
@@ -193,6 +194,8 @@ export function buildPayload(
 // so it shows where the fix is. Anything else stays a message for the footer.
 export function fieldForError(message: string): FieldKey | null {
   const m = message.toLowerCase()
+  // Names the provider as well, and lists model names: decided before the rest.
+  if (m.startsWith('model "')) return 'model'
   if (m.includes('source_file')) return 'sourceFile'
   if (/missing (prompt|script)/.test(m)) return 'prompt'
   if (m.includes('invalid group')) return 'group'

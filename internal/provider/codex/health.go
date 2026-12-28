@@ -81,66 +81,71 @@ func (a *Adapter) CheckHealth(ctx context.Context, inst provider.Instance, h pro
 	return provider.Health{State: provider.HealthReady, Binary: bin, Detail: detail}
 }
 
-// bundledModels is the fallback catalog: the newest release of each family in
-// the catalog of Codex 0.179. It is a suggestion list and what an alias resolves
-// against when the CLI cannot be asked, never validation: a full model id
-// dispatchq has never heard of is passed to the harness unchanged.
-var bundledModels = []provider.Model{
-	{ID: "gpt-6.3-astra", Label: "GPT-6.3 Astra"},
-	{ID: "gpt-6.2-sol", Label: "GPT-6.2 Sol"},
-	{ID: "gpt-6.1-terra", Label: "GPT-6.1 Terra"},
-	{ID: "gpt-6-luna", Label: "GPT-6 Luna"},
+// builtinModels is the last resort when the CLI cannot name any model: the
+// newest release of each family in the catalog of Codex 0.179. It is suggested
+// and gives an alias a meaning, but it never refuses a model.
+var builtinModels = []catalogModel{
+	{Slug: "gpt-6.3-astra", DisplayName: "GPT-6.3 Astra"},
+	{Slug: "gpt-6.2-sol", DisplayName: "GPT-6.2 Sol"},
+	{Slug: "gpt-6.1-terra", DisplayName: "GPT-6.1 Terra"},
+	{Slug: "gpt-6-luna", DisplayName: "GPT-6 Luna"},
 }
 
-// modelCatalog is what `codex debug models --bundled` answers with.
+// modelCatalog is what `codex debug models` answers with.
 type modelCatalog struct {
-	Models []struct {
-		Slug        string `json:"slug"`
-		DisplayName string `json:"display_name"`
-		Visibility  string `json:"visibility"`
-	} `json:"models"`
+	Models []catalogModel `json:"models"`
 }
 
-// ListModels implements provider.Adapter. The bundled catalog is a debug
-// command, so its absence is not a problem worth reporting: whatever it cannot
-// answer falls back to the small built-in list, and either way the result is
-// only a suggestion for the UI. The aliases ResolveModel understands come first.
+type catalogModel struct {
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+	Visibility  string `json:"visibility"`
+}
+
+// ListModels implements provider.Adapter: what the instance's account offers,
+// led by the aliases ResolveModel understands. An instance whose models cannot
+// be known (see KnownModels) is offered the ones the CLI bundles, without
+// aliases, because none is resolved there.
 func (a *Adapter) ListModels(ctx context.Context, inst provider.Instance, h provider.Host) []provider.Model {
-	return withAliases(a.catalog.Lookup(inst, a.discover(ctx, inst, h)))
+	ctx, cancel := context.WithTimeout(ctx, provider.CheckTimeout)
+	defer cancel()
+	models, _ := a.aliasCatalog(ctx, inst, h, "")
+	if len(models) == 0 {
+		return menu(a.bundled(ctx, inst, h), false)
+	}
+	return menu(models, true)
 }
 
-// discover asks the instance's CLI for its catalog, in the form
-// provider.Catalog takes: the list, and whether it is the real one.
-func (a *Adapter) discover(ctx context.Context, inst provider.Instance, h provider.Host) func() ([]provider.Model, bool) {
-	return func() ([]provider.Model, bool) {
-		bin := a.ResolveBinary(inst)
-		if bin == "" {
-			return bundledModels, false
-		}
-		out, err := h.Probe(ctx, a.probeCommand(inst, bin, "debug", "models", "--bundled"))
-		if err != nil {
-			return bundledModels, false
-		}
+// bundled is the catalog that comes with the instance's CLI, or the built-in one
+// when the CLI cannot be asked.
+func (a *Adapter) bundled(ctx context.Context, inst provider.Instance, h provider.Host) []provider.KnownModel {
+	if bin := a.ResolveBinary(inst); bin != "" {
 		var cat modelCatalog
-		if err := decodeJSON(out, &cat); err != nil || len(cat.Models) == 0 {
-			return bundledModels, false
-		}
-		models := make([]provider.Model, 0, len(cat.Models))
-		for _, m := range cat.Models {
-			if m.Slug == "" {
-				continue
+		out, err := h.Probe(ctx, a.probeCommand(inst, bin, "debug", "models", "--bundled"))
+		if err == nil && decodeJSON(out, &cat) == nil {
+			if models := known(cat.Models); len(models) > 0 {
+				return models
 			}
-			label := m.DisplayName
-			if label == "" {
-				label = m.Slug
-			}
-			models = append(models, provider.Model{ID: m.Slug, Label: label, Hidden: m.Visibility == "hide"})
 		}
-		if len(models) == 0 {
-			return bundledModels, false
-		}
-		return models, true
 	}
+	return known(builtinModels)
+}
+
+// menu turns a catalog into the list the app offers: no hidden models, and with
+// aliases one "latest" entry per family in front.
+func menu(catalog []provider.KnownModel, aliases bool) []provider.Model {
+	var latest, models []provider.Model
+	for _, m := range catalog {
+		if m.Hidden {
+			continue
+		}
+		if aliases && len(m.Aliases) > 0 {
+			family := m.Aliases[0]
+			latest = append(latest, provider.Model{ID: family, Label: strings.ToUpper(family[:1]) + family[1:] + " (latest)"})
+		}
+		models = append(models, provider.Model{ID: m.ID, Label: m.Label})
+	}
+	return append(latest, models...)
 }
 
 // saysNotLoggedIn reports whether the CLI itself said nobody is signed in, as

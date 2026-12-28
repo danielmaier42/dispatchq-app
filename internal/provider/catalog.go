@@ -28,23 +28,13 @@ func (c *Catalog) Lookup(inst Instance, discover func() ([]Model, bool)) []Model
 		return cached
 	}
 	c.mu.Unlock()
-	return c.Refresh(inst, discover)
-}
 
-// Refresh asks discover even when a list is remembered, for a caller that must
-// see a harness updated while the daemon runs. When discover falls back, the
-// last real answer is still the better one and is returned instead.
-func (c *Catalog) Refresh(inst Instance, discover func() ([]Model, bool)) []Model {
-	key := fingerprint(inst)
 	models, keep := discover()
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !keep {
-		if cached, ok := c.by[key]; ok {
-			return cached
-		}
 		return models
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.by == nil {
 		c.by = map[string][]Model{}
 	}

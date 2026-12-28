@@ -99,7 +99,7 @@ func TestAskIssuesASessionID(t *testing.T) {
 // aliasAdapter is a stub whose harness needs its model names resolved.
 type aliasAdapter struct{ *stubAdapter }
 
-func (aliasAdapter) ResolveModel(_ context.Context, _ provider.Instance, _ provider.Host, model string) (string, error) {
+func (aliasAdapter) ResolveModel(_ context.Context, _ provider.Instance, _ provider.Host, _, model string) (string, error) {
 	if model != "alias" {
 		return "", errors.New("no such alias")
 	}

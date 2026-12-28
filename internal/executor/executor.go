@@ -417,7 +417,7 @@ func (e *Executor) prepare(ctx context.Context, req Request) (prepared, error) {
 	p := prepared{adapter: ad, host: host, workDir: workDir}
 	// Resolved here, for every run, so a task keeps the alias it was given and
 	// each occurrence gets the newest release at the time it starts.
-	model, err := provider.ResolveModel(ctx, ad, req.Provider, host, req.Model)
+	model, err := provider.ResolveModel(ctx, ad, req.Provider, host, req.Task.WorkingDir, req.Model)
 	if err != nil {
 		return prepared{}, err
 	}

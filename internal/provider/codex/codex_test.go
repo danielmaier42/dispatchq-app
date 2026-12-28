@@ -452,21 +452,18 @@ func TestListModels(t *testing.T) {
 	p := &fakeProber{out: map[string][]byte{"debug": catalog}}
 	got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: p})
 	want := []provider.Model{
-		{ID: "sol", Label: "Sol (latest)"},
-		{ID: "astra", Label: "Astra (latest)"},
 		{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
 		{ID: "gpt-6-astra", Label: "gpt-6-astra"},
-		{ID: "gpt-7-nova", Label: "gpt-7-nova", Hidden: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %+v, want %+v", got, want)
 	}
 }
 
-// TestListModelsFallsBackToTheBundledList: `codex debug models` is a debug
+// TestListModelsFallsBackToTheBuiltInList: `codex debug models` is a debug
 // command. A provider whose catalog cannot be read runs perfectly well, so its
 // absence costs suggestions and nothing else.
-func TestListModelsFallsBackToTheBundledList(t *testing.T) {
+func TestListModelsFallsBackToTheBuiltInList(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		prober *fakeProber
@@ -477,8 +474,8 @@ func TestListModelsFallsBackToTheBundledList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: tc.prober})
-			if want := withAliases(bundledModels); !reflect.DeepEqual(got, want) {
-				t.Fatalf("models = %+v, want the bundled fallback %+v", got, want)
+			if want := menu(known(builtinModels), false); !reflect.DeepEqual(got, want) {
+				t.Fatalf("models = %+v, want the built-in list %+v", got, want)
 			}
 		})
 	}
@@ -508,7 +505,7 @@ func TestAFallbackCatalogIsNotRemembered(t *testing.T) {
 	a := newAdapter("")
 	inst := instance(fakeBinary(t))
 	failing := &fakeProber{err: map[string]error{"debug": errors.New("unknown command")}}
-	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: failing}); len(got) != len(withAliases(bundledModels)) {
+	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: failing}); len(got) != len(builtinModels) {
 		t.Fatalf("models = %+v, want the fallback", got)
 	}
 	working := &fakeProber{out: map[string][]byte{

@@ -255,15 +255,12 @@ type Description struct {
 }
 
 // Model is a model an adapter offers as a suggestion. The id is what a task
-// stores; the label is what the app shows. The list is a suggestion: a full
-// model id it lacks is passed to the harness anyway. Whether a name is an alias,
-// and for what, is the adapter's to say (see ModelResolver).
+// stores; the label is what the app shows. The list only suggests: which names
+// are refused is ModelVerifier's to say, and what an alias stands for is
+// ModelResolver's.
 type Model struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	// Hidden marks a model the harness knows but does not offer. No alias
-	// stands for it.
-	Hidden bool `json:"-"`
 }
 
 // EventType is a normalized application event. Adapters translate their
@@ -432,22 +429,22 @@ type Adapter interface {
 // every model name dispatchq accepts for it.
 type ModelResolver interface {
 	// ResolveModel returns the model id to hand the harness for a configured
-	// name. It may ask the CLI through h but must never consume model usage. A
-	// name the harness takes as it is comes back unchanged; an alias that stands
-	// for nothing is an error.
-	ResolveModel(ctx context.Context, inst Instance, h Host, model string) (string, error)
+	// name, for a run in workDir (as the task stores it). It may ask the CLI
+	// through h but must never consume model usage. A name the harness takes as
+	// it is comes back unchanged; one it is certain to refuse may be an error.
+	ResolveModel(ctx context.Context, inst Instance, h Host, workDir, model string) (string, error)
 }
 
 // ResolveModel turns a configured model name into the one the harness is given.
 // Everything that starts a harness goes through it, whichever setting the name
 // came from. Adapters whose harness resolves its own aliases get the name
 // unchanged.
-func ResolveModel(ctx context.Context, ad Adapter, inst Instance, h Host, model string) (string, error) {
+func ResolveModel(ctx context.Context, ad Adapter, inst Instance, h Host, workDir, model string) (string, error) {
 	r, ok := ad.(ModelResolver)
 	if !ok {
 		return model, nil
 	}
-	return r.ResolveModel(ctx, inst, h, model)
+	return r.ResolveModel(ctx, inst, h, workDir, model)
 }
 
 // ErrUnsupported is returned by an adapter asked for something its harness

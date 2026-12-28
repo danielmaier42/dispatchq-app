@@ -317,12 +317,18 @@ func fakeCodex(t *testing.T) provider.Instance {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake shell binary is POSIX-only")
 	}
+	for _, name := range []string{"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"} {
+		t.Setenv(name, "") // each would make it another endpoint
+	}
 	bin := filepath.Join(t.TempDir(), "codex")
 	script := `#!/bin/sh
 if [ "$1" = debug ]; then
-  echo '{"models":[{"slug":"gpt-6-sol"},{"slug":"gpt-6.10-sol"},{"slug":"gpt-6.2-sol"}]}'
+  catalog='"models":[{"slug":"gpt-6-sol"},{"slug":"gpt-6.10-sol"},{"slug":"gpt-6.2-sol"}]'
+  echo "{\"fetched_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",$catalog}" > "$CODEX_HOME/models_cache.json"
+  echo "{$catalog}"
   exit 0
 fi
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT'; exit 0; fi
 while [ $# -gt 0 ]; do
   if [ "$1" = --model ]; then model=$2; fi
   shift

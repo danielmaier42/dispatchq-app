@@ -1,13 +1,39 @@
 package provider
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strings"
+)
 
 // KnownModel is one model of a harness's authoritative catalog.
 type KnownModel struct {
 	ID string
+	// Label is what the app shows.
+	Label string
+	// Aliases are other names dispatchq accepts for the model and turns into ID
+	// when a run starts (see ModelResolver).
+	Aliases []string
 	// Hidden marks a model the harness accepts but does not offer in its own
 	// model picker, so it is not suggested here either.
 	Hidden bool
+}
+
+// FindModel returns the model a configured name stands for: the one with that id,
+// else the one with that alias. Case and surrounding space do not matter. The
+// check on saving and the resolution at the start of a run both use it, so they
+// cannot disagree about a name.
+func FindModel(models []KnownModel, name string) (KnownModel, bool) {
+	name = strings.TrimSpace(name)
+	is := func(other string) bool { return strings.EqualFold(other, name) }
+	i := slices.IndexFunc(models, func(m KnownModel) bool { return is(m.ID) })
+	if i < 0 {
+		i = slices.IndexFunc(models, func(m KnownModel) bool { return slices.ContainsFunc(m.Aliases, is) })
+	}
+	if i < 0 {
+		return KnownModel{}, false
+	}
+	return models[i], true
 }
 
 // ModelVerifier is implemented by an adapter whose CLI can name every model it

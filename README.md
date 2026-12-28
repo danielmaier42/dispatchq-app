@@ -921,30 +921,34 @@ name is an alias for the latest release of that family.
 - **Claude Code** resolves its own aliases (`opus`, `sonnet`, `haiku`).
 - **Codex** accepts full ids only, so DispatchQ resolves the alias for it. `sol`
   and `gpt-sol` both mean the `gpt-<version>-sol` with the highest version in the
-  catalog of the installed Codex CLI, and the same goes for every other family in
-  it (`astra`, `terra`, `luna`). Versions are compared as numbers, so 6.10 is
-  newer than 6.2. A name the catalog lists exactly is always used as it is.
+  account's catalog, and the same goes for every other family in it (`astra`,
+  `terra`, `luna`). Versions are compared as numbers, so 6.10 is newer than 6.2.
+  A name the catalog lists exactly is always used as it is.
 - **opencode** takes the names it is configured with, unchanged.
 
 The Codex alias works wherever a model can be named: a task, a provider's
 default model, *Model there* of a fallback, a task on a pool, and the prompt
 review and assistant models in Settings. The model lists in the app offer it as
 *Sol (latest)*. The setting keeps the alias; it is resolved again at the start
-of every run, so a recurring task moves to a new release once the Codex CLI
-that knows it is installed. Models the CLI marks as hidden are left out: an
-alias never stands for one, though its full id still works. The Log and Usage
-show the full id that ran.
+of every run, so a recurring task moves to a new release once the account has
+it. Models the catalog marks as hidden are left out: an alias never stands for
+one, though its full id still works. The Log and Usage show the full id that ran.
 
 A session that continues, after a rate limit, a restart of DispatchQ or as the
 next attempt of a workflow step, keeps the model it started with even when a
 newer one has come out since. Giving the task another model overrides that.
 
-If the CLI cannot be asked for its catalog, the last one it gave since the
-daemon started is used, else a list built into DispatchQ. An alias that matches
-nothing (a single word such as `nova` or `gpt-nova`) is never passed on to
-Codex: the run fails at once, before the CLI starts, and its error names the
-alias and the provider. Other names the catalog does not list are passed to
-Codex unchanged.
+Aliases work where Codex is signed in with ChatGPT, the same place a task's
+model is checked when it is saved (see [Editing a
+task](#editing-a-task)). With an API key, a profile, or a model provider or
+endpoint of its own, names belong to that endpoint: `sol` or `mistral` is passed
+to Codex exactly as written. If the account's catalog cannot be fetched, an alias
+is resolved against the last one Codex has, the one it bundles or a list built
+into DispatchQ, in that order.
+
+A name that is neither a model nor a family of the catalog, on a provider's
+default model for example, fails the run before the CLI starts. The error names
+the model and the provider.
 
 ### Environment variables
 
@@ -1438,10 +1442,12 @@ dispatchq edit prod-watch --source-file ./watch.sh          # run whatever watch
   harness, so no provider can be in its way.
 - A task is also refused if its **model** is certain not to work. The error names
   the model, the provider and the models Codex offers, closest match first, and
-  nothing is stored: `model "sol" is not available on provider "codex"; valid
-  models, closest match first: gpt-6.2-sol, gpt-6.1-sol, …`. This holds for `add`,
-  `edit`, `queue`, `import` and the app's task sheet. An `edit` is only checked when
-  it changes the model, provider or pool.
+  nothing is stored: `model "gpt-6.4-sol" is not available on provider "codex";
+  valid models, closest match first: gpt-6.2-sol, gpt-6.1-sol, …`. This holds for
+  `add`, `edit`, `queue`, `import` and the app's task sheet. An `edit` is only
+  checked when it changes the model, provider or pool.
+  - A family name such as `sol` or `gpt-sol` is accepted and means its latest
+    release (see [Model names](#model-names)).
   - Only **Codex** signed in with ChatGPT is checked, against the catalog it fetches
     for the account. A model that catalog marks as hidden is accepted but not listed
     in the error.
@@ -1450,10 +1456,11 @@ dispatchq edit prod-watch --source-file ./watch.sh          # run whatever watch
     `.codex/config.toml` in or above the task's folder. The same goes when the catalog
     could not be fetched recently (offline, say), a configuration file cannot be
     read, or the check takes too long; the command then says so in one line on
-    stderr, for example `warning: model "sol" could not be checked on provider
-    "codex" (catalog not available)`. The app saves such a task without a note.
-  - The app's model menu still lists the models Codex bundles, including a few, such
-    as GPT-5.5, that a ChatGPT account refuses on save.
+    stderr, for example `warning: model "gpt-6.2-sol" could not be checked on
+    provider "codex" (catalog not available)`. The app saves such a task without a note.
+  - The app's model menu lists the models of that catalog. When it cannot be
+    fetched, or for a provider that is not checked, it falls back to the models
+    Codex bundles, which may include some the account refuses.
   - **Claude Code** and **opencode** cannot list every name they accept (aliases,
     full IDs, project configuration), so their models are never refused here.
   - On a **pool**, the model is refused only when every member that can run was

@@ -101,18 +101,20 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestKnownModelsIsTheLiveCatalog(t *testing.T) {
 	got, err := newFixture(t).knownModels()
-	want := []provider.KnownModel{{ID: "gpt-7-sol"}, {ID: "gpt-reserve", Hidden: true}}
+	want := []provider.KnownModel{
+		{ID: "gpt-7-sol", Label: "gpt-7-sol", Aliases: []string{"sol", "gpt-sol"}},
+		{ID: "gpt-reserve", Label: "gpt-reserve", Hidden: true},
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %+v, %v, want %+v", got, err, want)
 	}
 }
 
-// TestKnownModelsFollowsAnUpdatedCatalog: the suggestion list is remembered for
-// the daemon's lifetime, but a stale list must never refuse a new model.
+// TestKnownModelsFollowsAnUpdatedCatalog: a stale list must never refuse a new
+// model.
 func TestKnownModelsFollowsAnUpdatedCatalog(t *testing.T) {
 	f, a := newFixture(t), newAdapter("")
 	a.now = func() time.Time { return testNow }
-	a.ListModels(context.Background(), f.inst, f)
 	if _, err := a.KnownModels(context.Background(), f.inst, f, f.workDir); err != nil {
 		t.Fatal(err)
 	}

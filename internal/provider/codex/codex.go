@@ -39,8 +39,7 @@ type Adapter struct {
 	// now reads the clock. Nil means time.Now.
 	now func() time.Time
 
-	binary  cachedProbe[string]
-	catalog provider.Catalog
+	binary cachedProbe[string]
 }
 
 // New returns the Codex adapter.

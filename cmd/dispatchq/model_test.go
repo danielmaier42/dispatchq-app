@@ -20,7 +20,7 @@ import (
 type catalogAdapter struct{ stubAdapter }
 
 func (catalogAdapter) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, error) {
-	return []provider.KnownModel{{ID: "gpt-6.2-astra"}, {ID: "gpt-6.2-sol"}}, nil
+	return []provider.KnownModel{{ID: "gpt-6.2-astra"}, {ID: "gpt-6.2-sol", Aliases: []string{"sol", "gpt-sol"}}}, nil
 }
 
 func withCatalog(t *testing.T) {
@@ -34,7 +34,7 @@ func withCatalog(t *testing.T) {
 
 func wantModelRefused(t *testing.T, err error) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), `model "sol" is not available`) ||
+	if err == nil || !strings.Contains(err.Error(), `model "gpt-nope" is not available`) ||
 		!strings.Contains(err.Error(), "gpt-6.2-sol, gpt-6.2-astra") {
 		t.Fatalf("err = %v, want the model refused with the valid ids", err)
 	}
@@ -73,15 +73,18 @@ func TestNewTasksAreRefusedForAnUnknownModel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := newTestStore(t)
-			wantModelRefused(t, file(st, "sol"))
+			wantModelRefused(t, file(st, "gpt-nope"))
 			if got := storedTasks(t, st); len(got) != 0 {
 				t.Fatalf("a refused task must not be stored, got %+v", got)
 			}
-			if err := file(st, "gpt-6.2-sol"); err != nil {
-				t.Fatalf("a valid model: %v", err)
-			}
-			if got := storedTasks(t, st); len(got) != 1 || got[0].Model != "gpt-6.2-sol" {
-				t.Fatalf("tasks = %+v, want the one with the valid model", got)
+			for _, valid := range []string{"gpt-6.2-sol", "sol", "gpt-sol"} {
+				st := newTestStore(t)
+				if err := file(st, valid); err != nil {
+					t.Fatalf("model %s: %v", valid, err)
+				}
+				if got := storedTasks(t, st); len(got) != 1 || got[0].Model != valid {
+					t.Fatalf("tasks = %+v, want the one with %s as given", got, valid)
+				}
 			}
 		})
 	}
@@ -94,7 +97,7 @@ func TestQueueChecksTheInheritedProvider(t *testing.T) {
 	st := newTestStore(t)
 	addSecondProvider(t, st)
 	t.Setenv(executor.EnvParentTask, `{"id":"parent","name":"Parent","provider":"second","working_dir":"/r"}`)
-	err := cmdQueue(st, []string{"--prompt", "p", "--model", "sol"})
+	err := cmdQueue(st, []string{"--prompt", "p", "--model", "gpt-nope"})
 	wantModelRefused(t, err)
 	if !strings.Contains(err.Error(), `provider "second"`) {
 		t.Fatalf("err = %v, want the inherited provider named", err)
@@ -110,7 +113,7 @@ func TestEditChecksAChosenModelOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantModelRefused(t, cmdEdit(st, []string{"nightly", "--model", "sol"}))
+	wantModelRefused(t, cmdEdit(st, []string{"nightly", "--model", "gpt-nope"}))
 	if got := storedTasks(t, st)[0]; got.Model != "gone" {
 		t.Fatalf("model = %q, want the refused edit to change nothing", got.Model)
 	}
@@ -135,7 +138,7 @@ func TestEditorDocumentChecksAChosenModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	edited := orig
-	edited.Model = "sol"
+	edited.Model = "gpt-nope"
 	after, err := encodeTaskDoc(edited)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +170,7 @@ func TestEditProviderAloneDropsTheModel(t *testing.T) {
 	if err := app.AddTask(st, stale); err != nil {
 		t.Fatal(err)
 	}
-	wantModelRefused(t, cmdEdit(st, []string{"nightly", "--provider", "second", "--model", "sol"}))
+	wantModelRefused(t, cmdEdit(st, []string{"nightly", "--provider", "second", "--model", "gpt-nope"}))
 	if err := cmdEdit(st, []string{"nightly", "--provider", "second"}); err != nil {
 		t.Fatalf("edit --provider: %v", err)
 	}
@@ -182,7 +185,7 @@ func TestImportProviderChecksTheModelThere(t *testing.T) {
 	addSecondProvider(t, st)
 	path := writeBundle(t, bundle.ProviderHint{Kind: store.DefaultProviderKind, Model: "gone"})
 
-	err := cmdImport(st, []string{path, "--provider", "second", "--model", "sol"})
+	err := cmdImport(st, []string{path, "--provider", "second", "--model", "gpt-nope"})
 	wantModelRefused(t, err)
 	if !strings.Contains(err.Error(), `provider "second"`) {
 		t.Fatalf("err = %v, want the named provider", err)
@@ -218,14 +221,14 @@ func TestAnUncheckedModelIsPointedOut(t *testing.T) {
 	}
 	os.Stderr = f
 	st := newTestStore(t)
-	err = cmdQueue(st, []string{"--prompt", "p", "--dir", t.TempDir(), "--model", "sol"})
+	err = cmdQueue(st, []string{"--prompt", "p", "--dir", t.TempDir(), "--model", "gpt-nope"})
 	os.Stderr = stderr
 	_ = f.Close()
 	if err != nil || len(storedTasks(t, st)) != 1 {
 		t.Fatalf("err = %v, want the task stored", err)
 	}
 	got, err := os.ReadFile(captured)
-	want := "warning: model \"sol\" could not be checked on provider \"claude\" (catalog not available)\n"
+	want := "warning: model \"gpt-nope\" could not be checked on provider \"claude\" (catalog not available)\n"
 	if err != nil || string(got) != want {
 		t.Fatalf("stderr = %q (%v), want %q", got, err, want)
 	}

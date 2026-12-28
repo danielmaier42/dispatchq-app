@@ -37,6 +37,9 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
 // TestEveryModelSettingReachesTheResolver: wherever the alias was configured,
 // the Codex CLI gets the full id and history says which one.
 func TestEveryModelSettingReachesTheResolver(t *testing.T) {
+	for _, name := range []string{"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"} {
+		t.Setenv(name, "") // each would make it another endpoint
+	}
 	bin := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(bin, []byte(fakeCodexCLI), 0o755); err != nil { //nolint:gosec // a test stand-in that must be executable
 		t.Fatal(err)

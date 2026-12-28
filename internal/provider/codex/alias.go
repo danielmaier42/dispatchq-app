@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -17,55 +19,77 @@ var (
 	releaseRe = regexp.MustCompile(`^gpt-(\d+(?:\.\d+)*)-(.+)$`)
 	// versionedRe matches a name that states its version. It names one model
 	// and is never an alias, so it needs no look at the catalog.
-	versionedRe = regexp.MustCompile(`^gpt-\d`)
-	// bareAliasRe matches a name that can only be meant as an alias: a single
-	// word, with or without the gpt- in front.
-	bareAliasRe = regexp.MustCompile(`^(?:gpt-)?[a-z]+$`)
+	versionedRe = regexp.MustCompile(`^gpt-\d\S*$`)
 )
 
 // ResolveModel implements provider.ModelResolver. Codex knows full model ids
-// only and refuses a family name, so "sol" and "gpt-sol" are turned into the
-// newest gpt-<version>-sol the instance's CLI knows. The CLI is asked every
-// time an alias is resolved, so an update of Codex takes effect with the next
-// run rather than with the next start of the daemon.
-func (a *Adapter) ResolveModel(ctx context.Context, inst provider.Instance, h provider.Host, model string) (string, error) {
-	model = strings.TrimSpace(model)
+// only, so "sol" and "gpt-sol" are turned into the newest gpt-<version>-sol of
+// the account's catalog.
+//
+// That holds only where KnownModels can tell which models there are. Any other
+// endpoint has names of its own, and one called "sol" or "mistral" there is
+// passed on exactly as given. So is a name that matches nothing in a list that
+// is not the live one, because only the live one can refuse.
+func (a *Adapter) ResolveModel(ctx context.Context, inst provider.Instance, h provider.Host, workDir, model string) (string, error) {
 	if model == "" || versionedRe.MatchString(model) {
 		return model, nil
 	}
-	id, ok := resolveAlias(model, a.catalog.Refresh(inst, a.discover(ctx, inst, h)))
-	if !ok {
-		return "", fmt.Errorf("no Codex model matches the alias %q on provider %q: its catalog offers no release of that family",
+	catalog, live := a.aliasCatalog(ctx, inst, h, workDir)
+	if m, ok := provider.FindModel(catalog, model); ok {
+		return m.ID, nil
+	}
+	if live {
+		return "", fmt.Errorf("model %q is not available on provider %q: its catalog has no model and no family of that name",
 			model, inst.Label())
 	}
-	return id, nil
+	return model, nil
 }
 
-// resolveAlias returns the model id a configured name stands for in catalog. An
-// exact id wins, in any case, then the newest release of the family the name
-// gives that Codex offers: a hidden one may be refused by the account. A name
-// that is neither is returned unchanged, because a catalog is a suggestion and
-// may not list every model. Only a bare alias without a match is reported as
-// not ok: Codex would refuse it.
-func resolveAlias(name string, catalog []provider.Model) (id string, ok bool) {
-	for _, m := range catalog {
-		if strings.EqualFold(m.ID, name) {
-			return m.ID, true
+// aliasCatalog returns the models an alias is resolved against for a run in
+// workDir, and whether they are the account's live catalog. When that should be
+// there but cannot be read, the last one Codex knows or the one it bundles
+// stands in. None are returned for an endpoint the catalog does not describe,
+// or whose configuration cannot be read.
+func (a *Adapter) aliasCatalog(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) (models []provider.KnownModel, live bool) {
+	models, err := a.accountCatalog(ctx, inst, h, workDir)
+	switch {
+	case err == nil:
+		return models, len(models) > 0
+	case !errors.Is(err, errNoCatalog) && !errors.Is(err, errNoLogin):
+		return nil, false
+	case len(models) == 0:
+		models = a.bundled(ctx, inst, h)
+	}
+	return models, false
+}
+
+// known converts a catalog and gives the newest release of each family the
+// family's name as an alias, in both spellings. A hidden release never gets one:
+// Codex does not offer it, so the account may refuse it.
+func known(catalog []catalogModel) []provider.KnownModel {
+	var models []provider.KnownModel
+	newest := map[string]int{} // family to index in models
+	for _, c := range catalog {
+		if c.Slug == "" {
+			continue
 		}
-	}
-	lower := strings.ToLower(name)
-	family := strings.TrimPrefix(lower, "gpt-")
-	var newest []int
-	for _, m := range catalog {
-		f, version := release(m.ID)
-		if !m.Hidden && f == family && slices.Compare(version, newest) > 0 {
-			id, newest = m.ID, version
+		m := provider.KnownModel{ID: c.Slug, Label: cmp.Or(c.DisplayName, c.Slug), Hidden: c.Visibility == "hide"}
+		models = append(models, m)
+		family, version := release(m.ID)
+		if m.Hidden || family == "" {
+			continue
 		}
+		if at, seen := newest[family]; seen {
+			if _, other := release(models[at].ID); slices.Compare(version, other) <= 0 {
+				continue
+			}
+		}
+		newest[family] = len(models) - 1
 	}
-	if id != "" {
-		return id, true
+	for family, at := range newest {
+		models[at].Aliases = []string{family, "gpt-" + family}
 	}
-	return name, !bareAliasRe.MatchString(lower)
+	return models
 }
 
 // release splits a slug into its family and version, or returns "" for a slug
@@ -83,20 +107,4 @@ func release(slug string) (family string, version []int) {
 		version = append(version, n)
 	}
 	return m[2], version
-}
-
-// withAliases puts one "latest" entry per family Codex offers in front of the
-// catalog, in the order the catalog introduces them.
-func withAliases(catalog []provider.Model) []provider.Model {
-	var out []provider.Model
-	seen := map[string]bool{}
-	for _, m := range catalog {
-		family, _ := release(m.ID)
-		if m.Hidden || family == "" || seen[family] {
-			continue
-		}
-		seen[family] = true
-		out = append(out, provider.Model{ID: family, Label: strings.ToUpper(family[:1]) + family[1:] + " (latest)"})
-	}
-	return append(out, catalog...)
 }

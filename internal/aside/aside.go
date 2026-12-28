@@ -64,7 +64,8 @@ func (r *Runner) Ask(ctx context.Context, inst provider.Instance, req provider.A
 	if err != nil {
 		return provider.Aside{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	if req.Model, err = provider.ResolveModel(ctx, ad, inst, host, req.Model); err != nil {
+	// It runs in no project, so no project's configuration has a say.
+	if req.Model, err = provider.ResolveModel(ctx, ad, inst, host, "", req.Model); err != nil {
 		return provider.Aside{}, err
 	}
 	cmd, err := ad.AsideCommand(inst, req)

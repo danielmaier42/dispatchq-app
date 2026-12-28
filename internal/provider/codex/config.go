@@ -18,8 +18,7 @@ import (
 const configFileLimit = 1 << 20
 
 // cachedProbe holds the answer to a question that is expensive to ask and
-// cannot change while the daemon runs (where the CLI is) or changes rarely
-// enough that a restart is an acceptable refresh (which models it bundles).
+// cannot change while the daemon runs (where the CLI is).
 type cachedProbe[T any] struct {
 	once sync.Once
 	val  T

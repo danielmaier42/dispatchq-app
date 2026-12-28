@@ -559,6 +559,12 @@ Post-phase refinements from real use:
   terminal scrollback is not. The driver was external automation, so the README's
   CLI section is now written to be the single document another tool or agent
   needs to drive DispatchQ.
+- **Models are checked before a task is stored** — `--model sol` on Codex was
+  stored as given and failed seconds after each start. `app.EnsureModelKnown` now
+  refuses a model its provider is certain not to accept, naming the valid IDs, in
+  `add`, `edit`, `queue`, `import` and the task sheet. Only an adapter that can give
+  a complete, live list takes part (`provider.ModelVerifier`): today Codex with a
+  ChatGPT login. Everything else is accepted as before.
 - **Artifact notifications with click-to-open** — an artifact was only visible if
   the operator went looking for it. Every publish is now announced: the daemon
   re-reads `artifacts.json` on each tick and notifies for anything not yet

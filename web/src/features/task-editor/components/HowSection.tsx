@@ -50,7 +50,7 @@ export function HowSection({
             <Select id="te-target" value={form.target} onValueChange={setTarget} groups={groups} />
             {providerHint && !errors.target && <Hint tone="danger">{providerHint}</Hint>}
           </Field>
-          <Field label="Model" htmlFor="te-model">
+          <Field label="Model" htmlFor="te-model" error={errors.model}>
             <ModelSelect
               id="te-model"
               provider={modelProvider(form.target, pools)}

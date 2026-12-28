@@ -548,6 +548,10 @@ func (s *server) addTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.ensureModelKnown(r.Context(), t); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if err := app.AddTask(s.d.Store, t); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -579,6 +583,18 @@ func (s *server) ensureRunnable(ctx context.Context, providerID, poolID string) 
 		return err
 	}
 	return app.EnsureTaskTarget(ctx, set, s.d.Providers, providerID, poolID)
+}
+
+// ensureModelKnown refuses a task whose model its provider is certain not to
+// accept (see app.EnsureModelKnown). One that could not be checked is accepted
+// without a note, since the answer to a save is the task alone.
+func (s *server) ensureModelKnown(ctx context.Context, t task.Task) error {
+	set, err := app.Providers(s.d.Store)
+	if err != nil {
+		return err
+	}
+	_, err = app.EnsureModelKnown(ctx, set, s.d.Providers, t)
+	return err
 }
 
 // warmAccess provokes the macOS file-access prompt for a task's folder right
@@ -664,6 +680,12 @@ func (s *server) updateTask(w http.ResponseWriter, r *http.Request) {
 	// operator is fixing it.
 	if prev, err := s.storedTask(t.ID); err == nil && (prev.Provider != t.Provider || prev.Pool != t.Pool) && !t.IsScript() {
 		if err := s.ensureRunnable(r.Context(), t.Provider, t.Pool); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if prev, err := s.storedTask(t.ID); err == nil && app.ModelChoiceChanged(prev, t) {
+		if err := s.ensureModelKnown(r.Context(), t); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -1528,9 +1550,8 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 // named by the `provider` query parameter; without one the default provider's
 // list is returned, which is what the task form wants before anything is chosen.
 //
-// The list is a suggestion: a full model id it lacks is passed to the harness
-// unchanged, so a discovery failure costs suggestions and nothing else. An
-// alias is resolved when a run starts (see provider.ResolveModel).
+// This list is never validation, so a discovery failure costs suggestions and
+// nothing else. A task's model is checked by app.EnsureModelKnown instead.
 func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
 	set, ok := s.providerSet(w)
 	if !ok {

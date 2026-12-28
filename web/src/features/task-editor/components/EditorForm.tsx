@@ -80,7 +80,7 @@ export function EditorForm({session, onDirty}: {session: EditorSession; onDirty:
     apply({...form, ...patch}, Object.keys(patch) as (keyof TaskForm)[])
   const setKind = (k: TaskKind) => apply(withKind(form, k), ['kind'])
   const setTarget = (t: string) => {
-    apply(withTarget(form, t), ['target'])
+    apply(withTarget(form, t), ['target', 'model'])
     setProviderHint(undefined)
   }
   const setDir = (dir: string) => {

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -62,23 +63,7 @@ func configHome(configDir string) string {
 // An instance that runs in another environment is read there, through its
 // host: its configuration is that environment's file, not this computer's.
 func ownInstructions(h provider.Host, inst provider.Instance) string {
-	var data []byte
-	var err error
-	if h == nil || h.Execution().IsNative() {
-		home := configHome(inst.ConfigDir)
-		if home == "" {
-			return ""
-		}
-		data, err = os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // the instance's own configuration directory
-	} else {
-		home := inst.ConfigDir
-		if home == "" {
-			home = "~/.codex" // the CLI's default, expanded by the environment
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), provider.ProbeTimeout)
-		defer cancel()
-		data, err = h.ReadFile(ctx, path.Join(home, "config.toml"), configFileLimit)
-	}
+	data, err := readConfigFile(context.Background(), h, inst)
 	if err != nil {
 		return ""
 	}
@@ -89,6 +74,32 @@ func ownInstructions(h provider.Host, inst provider.Instance) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.DeveloperInstructions)
+}
+
+// readConfigFile reads the instance's config.toml where the instance runs.
+func readConfigFile(ctx context.Context, h provider.Host, inst provider.Instance) ([]byte, error) {
+	return readHomeFile(ctx, h, inst, "config.toml", configFileLimit)
+}
+
+// readHomeFile reads a file of the instance's Codex home where the instance runs.
+func readHomeFile(ctx context.Context, h provider.Host, inst provider.Instance, name string, limit int64) ([]byte, error) {
+	if h == nil {
+		h = provider.NativeHost{}
+	}
+	if h.Execution().IsNative() {
+		home := configHome(inst.ConfigDir)
+		if home == "" {
+			return nil, errors.New("the Codex configuration directory is unknown")
+		}
+		return h.ReadFile(ctx, filepath.Join(home, name), limit)
+	}
+	home := inst.ConfigDir
+	if home == "" {
+		home = "~/.codex" // the CLI's default, expanded by the environment
+	}
+	ctx, cancel := context.WithTimeout(ctx, provider.ProbeTimeout)
+	defer cancel()
+	return h.ReadFile(ctx, path.Join(home, name), limit)
 }
 
 // developerInstructions combines dispatchq's run contract with whatever the

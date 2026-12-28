@@ -450,7 +450,9 @@ func TestCheckHealthUnreadyStates(t *testing.T) {
 func TestListModels(t *testing.T) {
 	catalog := []byte(`{"models":[{"slug":"gpt-5.6-sol","display_name":"GPT-5.6 Sol"},{"slug":"gpt-6-astra"},{"slug":"gpt-7-nova","visibility":"hide"}]}`)
 	p := &fakeProber{out: map[string][]byte{"debug": catalog}}
-	got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: p})
+	f := newFixture(t)
+	f.Prober = p
+	got := f.adapter().ListModels(context.Background(), f.inst, f)
 	want := []provider.Model{
 		{ID: "gpt-5.6-sol", Label: "GPT-5.6 Sol"},
 		{ID: "gpt-6-astra", Label: "gpt-6-astra"},
@@ -473,7 +475,9 @@ func TestListModelsFallsBackToTheBuiltInList(t *testing.T) {
 		{name: "an empty catalog", prober: &fakeProber{out: map[string][]byte{"debug": []byte(`{"models":[]}`)}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := newAdapter("").ListModels(context.Background(), instance(fakeBinary(t)), provider.NativeHost{Prober: tc.prober})
+			f := newFixture(t)
+			f.Prober = tc.prober
+			got := f.adapter().ListModels(context.Background(), f.inst, f)
 			if want := menu(known(builtinModels), false); !reflect.DeepEqual(got, want) {
 				t.Fatalf("models = %+v, want the built-in list %+v", got, want)
 			}
@@ -485,33 +489,35 @@ func TestListModelsFallsBackToTheBuiltInList(t *testing.T) {
 // — a second account, or a path pointing at another build — so one answer for
 // both would show the wrong models for the second.
 func TestCatalogIsPerInstance(t *testing.T) {
-	a := newAdapter("")
-	first, second := instance(fakeBinary(t)), instance(fakeBinary(t))
+	f := newFixture(t)
+	a, first, second := f.adapter(), f.inst, f.inst
+	second.BinaryPath = fakeBinary(t)
 	p := &fakeProber{out: map[string][]byte{
 		"debug": []byte(`{"models":[{"slug":"only-here","display_name":"Only here"}]}`),
 	}}
-	if got := a.ListModels(context.Background(), first, provider.NativeHost{Prober: p}); len(got) != 1 || got[0].ID != "only-here" {
+	f.Prober = p
+	if got := a.ListModels(context.Background(), first, f); len(got) != 1 || got[0].ID != "only-here" {
 		t.Fatalf("models = %+v, want the discovered one", got)
 	}
 	p.out["debug"] = []byte(`{"models":[{"slug":"other-build"}]}`)
-	if got := a.ListModels(context.Background(), second, provider.NativeHost{Prober: p}); len(got) != 1 || got[0].ID != "other-build" {
+	if got := a.ListModels(context.Background(), second, f); len(got) != 1 || got[0].ID != "other-build" {
 		t.Fatalf("models = %+v, want the second instance asked for itself", got)
 	}
 }
 
-// TestAFallbackCatalogIsNotRemembered: a provider whose CLI was not installed
-// yet must not be stuck on the fallback list for the daemon's lifetime.
-func TestAFallbackCatalogIsNotRemembered(t *testing.T) {
-	a := newAdapter("")
-	inst := instance(fakeBinary(t))
-	failing := &fakeProber{err: map[string]error{"debug": errors.New("unknown command")}}
-	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: failing}); len(got) != len(builtinModels) {
+// TestListModelsAsksOnEveryCall: the menu shows the catalog as soon as it can be
+// read, without a restart of the daemon.
+func TestListModelsAsksOnEveryCall(t *testing.T) {
+	f := newFixture(t)
+	a := f.adapter()
+	f.Prober = &fakeProber{err: map[string]error{"debug": errors.New("unknown command")}}
+	if got := a.ListModels(context.Background(), f.inst, f); len(got) != len(builtinModels) {
 		t.Fatalf("models = %+v, want the fallback", got)
 	}
-	working := &fakeProber{out: map[string][]byte{
+	f.Prober = &fakeProber{out: map[string][]byte{
 		"debug": []byte(`{"models":[{"slug":"now-installed"}]}`),
 	}}
-	if got := a.ListModels(context.Background(), inst, provider.NativeHost{Prober: working}); len(got) != 1 || got[0].ID != "now-installed" {
+	if got := a.ListModels(context.Background(), f.inst, f); len(got) != 1 || got[0].ID != "now-installed" {
 		t.Fatalf("models = %+v, want the real catalog once it can be read", got)
 	}
 }

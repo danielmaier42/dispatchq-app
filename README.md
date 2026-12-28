@@ -944,7 +944,10 @@ task](#editing-a-task)). With an API key, a profile, or a model provider or
 endpoint of its own, names belong to that endpoint: `sol` or `mistral` is passed
 to Codex exactly as written. If the account's catalog cannot be fetched, an alias
 is resolved against the last one Codex has, the one it bundles or a list built
-into DispatchQ, in that order.
+into DispatchQ, in that order. If Codex does not say how it is signed in, the
+alias is still resolved, against the bundled or the built-in list. If a Codex
+configuration file cannot be read, the alias is passed on as written, because the
+file may name another endpoint; Codex itself may then refuse it.
 
 A run whose model, such as a provider's default, is neither a model nor a family
 of the catalog fails before the CLI starts, and the error names the model and the
@@ -1459,9 +1462,11 @@ dispatchq edit prod-watch --source-file ./watch.sh          # run whatever watch
     read, or the check takes too long; the command then says so in one line on
     stderr, for example `warning: model "gpt-6.2-sol" could not be checked on
     provider "codex" (catalog not available)`. The app saves such a task without a note.
-  - The app's model menu lists the models of that catalog. When it cannot be
-    fetched, or for a provider that is not checked, it falls back to the models
-    Codex bundles, which may include some the account refuses.
+  - The app's model menu lists the models of that catalog, led by the family
+    names. When it cannot be fetched, the menu shows the last one Codex has, the
+    one it bundles or a list built into DispatchQ, in that order. A provider whose
+    models cannot be checked gets the bundled or the built-in list, without family
+    names. These lists may include models the account refuses.
   - **Claude Code** and **opencode** cannot list every name they accept (aliases,
     full IDs, project configuration), so their models are never refused here.
   - On a **pool**, the model is refused only when every member that can run was

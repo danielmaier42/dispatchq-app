@@ -50,6 +50,11 @@ func (a *Adapter) ResolveModel(ctx context.Context, inst provider.Instance, h pr
 // there but cannot be read, the last one Codex knows or the one it bundles
 // stands in. None are returned for an endpoint the catalog does not describe,
 // or whose configuration cannot be read.
+//
+// An unreadable configuration may name another endpoint, where "sol" can be a
+// model of its own. An unreadable login status leaves no such doubt: the run is
+// known to go to OpenAI, which has no model called "sol", so the alias is
+// resolved even though the kind of login is not known.
 func (a *Adapter) aliasCatalog(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) (models []provider.KnownModel, live bool) {
 	models, err := a.accountCatalog(ctx, inst, h, workDir)
 	switch {

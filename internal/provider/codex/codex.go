@@ -13,6 +13,7 @@ package codex
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/danielmaier42/claudeq/internal/provider"
 )
@@ -35,6 +36,8 @@ const developerInstructionsKey = "developer_instructions"
 type Adapter struct {
 	// detect locates the CLI; swapped in tests.
 	detect func() string
+	// now reads the clock. Nil means time.Now.
+	now func() time.Time
 
 	binary  cachedProbe[string]
 	catalog provider.Catalog

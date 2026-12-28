@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -19,9 +20,11 @@ type catalogAdapter struct {
 	unready  string
 }
 
-func (a catalogAdapter) KnownModels(_ context.Context, inst provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, bool) {
-	models, ok := a.catalogs[inst.ID]
-	return models, ok
+func (a catalogAdapter) KnownModels(_ context.Context, inst provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, error) {
+	if inst.ID == "unreadable" {
+		return nil, errors.New("catalog not available")
+	}
+	return a.catalogs[inst.ID], nil
 }
 
 func (a catalogAdapter) CheckHealth(_ context.Context, inst provider.Instance, _ provider.Host) provider.Health {
@@ -65,6 +68,7 @@ func TestEnsureModelKnown(t *testing.T) {
 		pool("both", "codex", "newer"),
 		pool("partly", "codex", "unreadable"),
 		pool("one-ready", "codex", "loggedout", "off"),
+		pool("partly-first", "unreadable", "codex"),
 		pool("mixed", "codex", "claude"),
 		pool("none-ready", "loggedout", "off"),
 	})
@@ -84,13 +88,15 @@ func TestEnsureModelKnown(t *testing.T) {
 		name string
 		task task.Task
 		want string // the refusal's text, empty when the task is accepted
+		note string // what an accepted task is noted for
 	}{
 		{name: "a known model", task: task.Task{Provider: "codex", Model: "gpt-6.1-sol"}},
 		{name: "a hidden model", task: task.Task{Provider: "codex", Model: "gpt-reserve"}},
 		{name: "no model", task: task.Task{Provider: "codex"}},
 		{name: "a script job", task: task.Task{Kind: task.KindScript, Model: "sol"}},
 		{name: "a harness without a catalog", task: task.Task{Provider: "claude", Model: "claude-opus-5[1m]"}},
-		{name: "an unreadable catalog", task: task.Task{Provider: "unreadable", Model: "sol"}},
+		{name: "an unreadable catalog", task: task.Task{Provider: "unreadable", Model: "sol"},
+			note: `model "sol" could not be checked on provider "unreadable" (catalog not available)`},
 		{name: "a provider that is not configured", task: task.Task{Provider: "nope", Model: "sol"}},
 		{name: "an unknown model", task: task.Task{Provider: "codex", Model: "sol"},
 			want: `model "sol" is not available on provider "codex"; valid models, closest match first: gpt-6.2-sol, gpt-6.1-sol, gpt-6.2-astra (an empty model uses the provider's default)`},
@@ -98,13 +104,18 @@ func TestEnsureModelKnown(t *testing.T) {
 		{name: "a pool where one member accepts it", task: task.Task{Pool: "both", Model: "gpt-7-sol"}},
 		{name: "a pool where no member accepts it", task: task.Task{Pool: "both", Model: "sol"},
 			want: `model "sol" is not available on pool "both"; valid models, closest match first: gpt-6.2-sol, gpt-6.1-sol, gpt-7-sol, gpt-6.2-astra`},
-		{name: "a pool with a member that cannot be checked", task: task.Task{Pool: "partly", Model: "sol"}},
+		{name: "a pool with a member that cannot be checked", task: task.Task{Pool: "partly", Model: "sol"},
+			note: `model "sol" could not be checked on provider "unreadable" (catalog not available)`},
+		{name: "a pool where a later member accepts it", task: task.Task{Pool: "partly-first", Model: "gpt-6.1-sol"}},
 		{name: "a pool of Codex and Claude", task: task.Task{Pool: "mixed", Model: "opus"}},
 		{name: "a pool whose other members cannot run", task: task.Task{Pool: "one-ready", Model: "sol"}, want: `pool "one-ready"`},
 		{name: "a pool without a member that can run", task: task.Task{Pool: "none-ready", Model: "sol"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := EnsureModelKnown(context.Background(), set, ch, tc.task)
+			note, err := EnsureModelKnown(context.Background(), set, ch, tc.task)
+			if note != tc.note {
+				t.Fatalf("note = %q, want %q", note, tc.note)
+			}
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("err = %v, want the task accepted", err)
@@ -143,10 +154,10 @@ type deadlineAdapter struct {
 	seen *[]time.Time
 }
 
-func (a deadlineAdapter) KnownModels(ctx context.Context, _ provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, bool) {
+func (a deadlineAdapter) KnownModels(ctx context.Context, _ provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, error) {
 	deadline, _ := ctx.Deadline()
 	*a.seen = append(*a.seen, deadline)
-	return known("m"), true
+	return known("m"), nil
 }
 
 // TestEnsureModelKnownSharesOneDeadline: a hanging CLI must not hold up a save
@@ -163,10 +174,35 @@ func TestEnsureModelKnownSharesOneDeadline(t *testing.T) {
 	ch := provider.NewChecker(provider.NewRegistry(deadlineAdapter{stubAdapter{kind: provider.KindCodex}, &seen}))
 
 	latest := time.Now().Add(provider.CheckTimeout + time.Minute)
-	if err := EnsureModelKnown(context.Background(), set, ch, task.Task{Pool: "p", Model: "x"}); err == nil {
+	if _, err := EnsureModelKnown(context.Background(), set, ch, task.Task{Pool: "p", Model: "x"}); err == nil {
 		t.Fatal("want the model refused")
 	}
 	if len(seen) != 2 || seen[0].IsZero() || !seen[0].Equal(seen[1]) || seen[0].After(latest) {
 		t.Fatalf("deadlines = %v, want one shared by both members", seen)
+	}
+}
+
+// hangingAdapter answers only when it is no longer waited for.
+type hangingAdapter struct{ stubAdapter }
+
+func (hangingAdapter) KnownModels(ctx context.Context, _ provider.Instance, _ provider.Host, _ string) ([]provider.KnownModel, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestEnsureModelKnownAcceptsWhenTheDeadlineExpires(t *testing.T) {
+	set, err := provider.NewSet("a", []provider.Instance{{ID: "a", Kind: provider.KindCodex, Enabled: true}})
+	if err != nil {
+		t.Fatalf("NewSet: %v", err)
+	}
+	set = set.WithPools([]provider.Pool{{ID: "p", Members: []provider.PoolMember{{ProviderID: "a"}}}})
+	ch := provider.NewChecker(provider.NewRegistry(hangingAdapter{stubAdapter{kind: provider.KindCodex}}))
+	expired, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer cancel()
+	for _, tk := range []task.Task{{Provider: "a", Model: "sol"}, {Pool: "p", Model: "sol"}} {
+		note, err := EnsureModelKnown(expired, set, ch, tk)
+		if err != nil || !strings.Contains(note, "could not be checked") {
+			t.Fatalf("note = %q, err = %v, want the task accepted with a note", note, err)
+		}
 	}
 }

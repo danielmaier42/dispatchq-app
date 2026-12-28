@@ -1415,7 +1415,12 @@ dispatchq edit prod-watch --source-file ./watch.sh          # run whatever watch
   - The name is taken as it is when Codex uses an API key, a custom endpoint, model
     provider or model catalog, or a profile, whether set for the provider or in a
     `.codex/config.toml` in or above the task's folder. The same goes when the catalog
-    could not be fetched recently (offline, say) or the check takes too long.
+    could not be fetched recently (offline, say), a configuration file cannot be
+    read, or the check takes too long; the command then says so in one line on
+    stderr, for example `warning: model "sol" could not be checked on provider
+    "codex" (catalog not available)`. The app saves such a task without a note.
+  - The app's model menu still lists the models Codex bundles, including a few, such
+    as GPT-5.5, that a ChatGPT account refuses on save.
   - **Claude Code** and **opencode** cannot list every name they accept (aliases,
     full IDs, project configuration), so their models are never refused here.
   - On a **pool**, the model is refused only when every member that can run was

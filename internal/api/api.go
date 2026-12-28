@@ -586,13 +586,15 @@ func (s *server) ensureRunnable(ctx context.Context, providerID, poolID string) 
 }
 
 // ensureModelKnown refuses a task whose model its provider is certain not to
-// accept (see app.EnsureModelKnown).
+// accept (see app.EnsureModelKnown). One that could not be checked is accepted
+// without a note, since the answer to a save is the task alone.
 func (s *server) ensureModelKnown(ctx context.Context, t task.Task) error {
 	set, err := app.Providers(s.d.Store)
 	if err != nil {
 		return err
 	}
-	return app.EnsureModelKnown(ctx, set, s.d.Providers, t)
+	_, err = app.EnsureModelKnown(ctx, set, s.d.Providers, t)
+	return err
 }
 
 // warmAccess provokes the macOS file-access prompt for a task's folder right

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,8 +19,8 @@ import (
 // catalogAdapter is a ready harness that accepts exactly two models.
 type catalogAdapter struct{ stubAdapter }
 
-func (catalogAdapter) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, bool) {
-	return []provider.KnownModel{{ID: "gpt-6.2-astra"}, {ID: "gpt-6.2-sol"}}, true
+func (catalogAdapter) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, error) {
+	return []provider.KnownModel{{ID: "gpt-6.2-astra"}, {ID: "gpt-6.2-sol"}}, nil
 }
 
 func withCatalog(t *testing.T) {
@@ -191,5 +193,40 @@ func TestImportProviderChecksTheModelThere(t *testing.T) {
 	}
 	if got := storedTasks(t, st); len(got) != 1 || got[0].Provider != "second" || got[0].Model != "" {
 		t.Fatalf("tasks = %+v, want one on the new provider's default model", got)
+	}
+}
+
+// uncheckableAdapter should know its models, but cannot get at them.
+type uncheckableAdapter struct{ stubAdapter }
+
+func (uncheckableAdapter) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, error) {
+	return nil, errors.New("catalog not available")
+}
+
+// TestAnUncheckedModelIsPointedOut: the task is stored, and whoever queued it
+// learns on stderr that the name was not verified.
+func TestAnUncheckedModelIsPointedOut(t *testing.T) {
+	previous, stderr := newProviderChecker, os.Stderr
+	t.Cleanup(func() { newProviderChecker, os.Stderr = previous, stderr })
+	newProviderChecker = func() *provider.Checker {
+		return provider.NewChecker(provider.NewRegistry(uncheckableAdapter{stubAdapter{health: providerReady}}))
+	}
+	captured := filepath.Join(t.TempDir(), "stderr")
+	f, err := os.Create(captured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = f
+	st := newTestStore(t)
+	err = cmdQueue(st, []string{"--prompt", "p", "--dir", t.TempDir(), "--model", "sol"})
+	os.Stderr = stderr
+	_ = f.Close()
+	if err != nil || len(storedTasks(t, st)) != 1 {
+		t.Fatalf("err = %v, want the task stored", err)
+	}
+	got, err := os.ReadFile(captured)
+	want := "warning: model \"sol\" could not be checked on provider \"claude\" (catalog not available)\n"
+	if err != nil || string(got) != want {
+		t.Fatalf("stderr = %q (%v), want %q", got, err, want)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -40,35 +41,44 @@ const (
 //
 // The catalog is read on every call, never remembered: it changes under a
 // running daemon.
-func (a *Adapter) KnownModels(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) ([]provider.KnownModel, bool) {
+func (a *Adapter) KnownModels(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) ([]provider.KnownModel, error) {
 	bin := a.ResolveBinary(inst)
-	if bin == "" || !usesOpenAIEndpoint(ctx, inst, h, workDir) {
-		return nil, false
+	if bin == "" {
+		return nil, nil
+	}
+	if openAI, err := usesOpenAIEndpoint(ctx, inst, h, workDir); err != nil || !openAI {
+		return nil, err
 	}
 	status, err := h.Probe(ctx, a.probeCommand(inst, bin, "login", "status"))
-	if err != nil || !strings.Contains(strings.ToLower(string(status)), "using chatgpt") {
-		return nil, false
+	if err != nil && !saysNotLoggedIn(string(status)) {
+		return nil, errors.New("login status not available")
+	}
+	if !strings.Contains(strings.ToLower(string(status)), "using chatgpt") {
+		return nil, nil
 	}
 	out, err := h.Probe(ctx, a.probeCommand(inst, bin, "debug", "models"))
 	if err != nil {
-		return nil, false
+		return nil, errNoCatalog
 	}
 	var cat modelCatalog
-	if err := decodeJSON(out, &cat); err != nil || len(cat.Models) == 0 || !fetchedLive(ctx, inst, h, cat) {
-		return nil, false
+	if err := decodeJSON(out, &cat); err != nil || len(cat.Models) == 0 || !a.fetchedLive(ctx, inst, h, cat) {
+		return nil, errNoCatalog
 	}
 	models := make([]provider.KnownModel, 0, len(cat.Models))
 	for _, m := range cat.Models {
 		models = append(models, provider.KnownModel{ID: m.Slug, Hidden: m.Visibility == "hide"})
 	}
-	return models, true
+	return models, nil
 }
+
+// errNoCatalog is a ChatGPT login whose catalog could not be had live.
+var errNoCatalog = errors.New("catalog not available")
 
 // fetchedLive reports whether cat is the account's catalog. When Codex cannot
 // fetch one, `codex debug models` prints an old or the bundled list instead and
 // still succeeds. The evidence is the cache Codex writes on every fetch: it must
 // be recent and hold the same models.
-func fetchedLive(ctx context.Context, inst provider.Instance, h provider.Host, cat modelCatalog) bool {
+func (a *Adapter) fetchedLive(ctx context.Context, inst provider.Instance, h provider.Host, cat modelCatalog) bool {
 	data, err := readHomeFile(ctx, h, inst, modelsCacheFile, modelsCacheLimit)
 	if err != nil {
 		return false
@@ -77,10 +87,14 @@ func fetchedLive(ctx context.Context, inst provider.Instance, h provider.Host, c
 		FetchedAt time.Time `json:"fetched_at"`
 		modelCatalog
 	}
-	if err := json.Unmarshal(data, &cache); err != nil || time.Since(cache.FetchedAt).Abs() > liveCatalogAge {
+	if err := json.Unmarshal(data, &cache); err != nil {
 		return false
 	}
-	return slices.Equal(cat.slugs(), cache.slugs())
+	now := time.Now
+	if a.now != nil {
+		now = a.now
+	}
+	return now().Sub(cache.FetchedAt).Abs() <= liveCatalogAge && slices.Equal(cat.slugs(), cache.slugs())
 }
 
 // slugs returns the catalog's model ids, sorted.
@@ -94,57 +108,94 @@ func (c modelCatalog) slugs() []string {
 }
 
 // usesOpenAIEndpoint reports whether a run in workDir is known to go to OpenAI's
-// own service. A configuration that cannot be read counts as a no.
+// own service. The error names a configuration that could not be read.
 //
 // The process environment stands in for the daemon's, which starts the run. The
 // two differ only for a command typed into a shell that sets these variables.
-func usesOpenAIEndpoint(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) bool {
+func usesOpenAIEndpoint(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) (bool, error) {
 	native := inst.Execution.IsNative()
 	for _, name := range endpointEnv {
 		if inst.Env[name] != "" || (native && os.Getenv(name) != "") {
-			return false
+			return false, nil
 		}
 	}
-	if !keepsOpenAIEndpoint(readConfigFile(ctx, h, inst)) {
-		return false
+	for _, name := range configFiles {
+		data, err := readHomeFile(ctx, h, inst, name, configFileLimit)
+		if ok, err := keepsOpenAIEndpoint(data, err); err != nil || !ok {
+			return false, err
+		}
 	}
 	dir, err := h.WorkDir(ctx, workDir)
 	if err != nil {
-		return false
+		return false, err
 	}
-	// Codex also reads the machine's configuration, and that of the project,
-	// from its root down to the working directory. Whether it trusts the project
-	// is not asked: a file that would change the endpoint is reason enough.
-	files := []string{"/etc/codex/config.toml"}
+	for _, file := range outerConfigFiles(ctx, h, dir) {
+		data, err := h.ReadFile(ctx, file, configFileLimit)
+		if ok, err := keepsOpenAIEndpoint(data, err); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// configFiles are the user's configuration and the one an administrator puts
+// over it. Codex looks for both in its home (the second on Windows only) and in
+// the machine's configuration directory.
+var configFiles = []string{"config.toml", "managed_config.toml"}
+
+// outerConfigFiles lists the configuration files besides those of the Codex home
+// that can apply to a run in dir: the machine's, and the project's from its root
+// down to dir. Every folder above dir counts, as does a project Codex does not
+// trust: a file that would change the endpoint is reason enough not to check.
+func outerConfigFiles(ctx context.Context, h provider.Host, dir string) []string {
+	native := h.Execution().IsNative()
 	join, parent := path.Join, path.Dir
+	system, home := "/etc/codex", ""
 	if native {
 		join, parent = filepath.Join, filepath.Dir
+		system = systemConfigDir(runtime.GOOS, os.Getenv("ProgramData"))
+		home, _ = os.UserHomeDir()
 	}
-	for dir != "" {
-		files = append(files, join(dir, ".codex", "config.toml"))
-		up := parent(dir)
-		if up == dir {
+	var files []string
+	for _, name := range configFiles {
+		files = append(files, join(system, name))
+	}
+	for at := dir; at != ""; at = parent(at) {
+		// ~/.codex is the default Codex home, not a project's folder, unless the
+		// home directory is the working directory or a repository around it.
+		if at != home || at == dir || exists(ctx, h, join(at, ".git")) {
+			files = append(files, join(at, ".codex", "config.toml"))
+		}
+		if parent(at) == at {
 			break
 		}
-		dir = up
 	}
-	for _, file := range files {
-		if !keepsOpenAIEndpoint(h.ReadFile(ctx, file, configFileLimit)) {
-			return false
-		}
+	return files
+}
+
+// systemConfigDir is where Codex reads this computer's configuration.
+func systemConfigDir(goos, programData string) string {
+	if goos != "windows" {
+		return "/etc/codex"
 	}
-	return true
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	return filepath.Join(programData, "OpenAI", "Codex")
+}
+
+// exists reports whether path is there, as a file or a folder.
+func exists(ctx context.Context, h provider.Host, path string) bool {
+	_, err := h.ReadFile(ctx, path, 1)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // keepsOpenAIEndpoint reports whether a configuration file, as it was read,
 // leaves runs on OpenAI's own service with Codex's own catalog. A missing file
 // does.
-func keepsOpenAIEndpoint(data []byte, err error) bool {
+func keepsOpenAIEndpoint(data []byte, err error) (bool, error) {
 	if errors.Is(err, fs.ErrNotExist) {
-		return true
-	}
-	if err != nil {
-		return false
+		return true, nil
 	}
 	var cfg struct {
 		ModelProvider    string `toml:"model_provider"`
@@ -153,10 +204,10 @@ func keepsOpenAIEndpoint(data []byte, err error) bool {
 		ChatGPTBaseURL   string `toml:"chatgpt_base_url"`
 		ModelCatalogJSON string `toml:"model_catalog_json"`
 	}
-	if err := toml.Unmarshal(data, &cfg); err != nil {
-		return false
+	if err != nil || toml.Unmarshal(data, &cfg) != nil {
+		return false, errors.New("configuration not readable")
 	}
 	// A profile can set any of the other keys.
 	return (cfg.ModelProvider == "" || cfg.ModelProvider == "openai") &&
-		cfg.Profile == "" && cfg.OpenAIBaseURL == "" && cfg.ChatGPTBaseURL == "" && cfg.ModelCatalogJSON == ""
+		cfg.Profile == "" && cfg.OpenAIBaseURL == "" && cfg.ChatGPTBaseURL == "" && cfg.ModelCatalogJSON == "", nil
 }

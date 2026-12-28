@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielmaier42/claudeq/internal/fileaccess"
 	"github.com/danielmaier42/claudeq/internal/provider/binpath"
 	"github.com/danielmaier42/claudeq/internal/system"
 )
@@ -53,8 +54,30 @@ func (NativeHost) Executable(_ context.Context, path string) error {
 	return binpath.CheckExecutable(path)
 }
 
-// ReadFile implements Host.
-func (NativeHost) ReadFile(_ context.Context, path string, limit int64) ([]byte, error) {
+// ReadFile implements Host. The read is given up when ctx ends, or after
+// fileaccess.DefaultProbeTimeout: one that waits for an unanswered macOS consent
+// prompt or a dead network volume never returns by itself.
+func (NativeHost) ReadFile(ctx context.Context, path string, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, fileaccess.DefaultProbeTimeout)
+	defer cancel()
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := readLimited(path, limit)
+		done <- result{data, err}
+	}()
+	select {
+	case r := <-done:
+		return r.data, r.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("read %s: %w", path, ctx.Err())
+	}
+}
+
+func readLimited(path string, limit int64) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // the instance's own configuration directory
 	if err != nil {
 		return nil, err

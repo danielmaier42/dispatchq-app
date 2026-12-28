@@ -83,12 +83,15 @@ func readConfigFile(ctx context.Context, h provider.Host, inst provider.Instance
 
 // readHomeFile reads a file of the instance's Codex home where the instance runs.
 func readHomeFile(ctx context.Context, h provider.Host, inst provider.Instance, name string, limit int64) ([]byte, error) {
-	if h == nil || h.Execution().IsNative() {
+	if h == nil {
+		h = provider.NativeHost{}
+	}
+	if h.Execution().IsNative() {
 		home := configHome(inst.ConfigDir)
 		if home == "" {
 			return nil, errors.New("the Codex configuration directory is unknown")
 		}
-		return os.ReadFile(filepath.Join(home, name)) //nolint:gosec // the instance's own configuration directory
+		return h.ReadFile(ctx, filepath.Join(home, name), limit)
 	}
 	home := inst.ConfigDir
 	if home == "" {

@@ -14,8 +14,8 @@ import (
 // catalogStub is a ready harness that accepts exactly one model.
 type catalogStub struct{ stubAdapter }
 
-func (catalogStub) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, bool) {
-	return []provider.KnownModel{{ID: "gpt-6.2-sol"}}, true
+func (catalogStub) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, error) {
+	return []provider.KnownModel{{ID: "gpt-6.2-sol"}}, nil
 }
 
 func TestSavingATaskChecksItsModel(t *testing.T) {

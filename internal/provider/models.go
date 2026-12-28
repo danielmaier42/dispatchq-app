@@ -20,26 +20,27 @@ type KnownModel struct {
 // `opencode models` does not list from anywhere else.
 type ModelVerifier interface {
 	// KnownModels returns every model the instance accepts for a run in workDir
-	// (as the task stores it), in the harness's own order. It reports false
-	// whenever the list is not a live, complete answer. It must never consume
-	// model usage.
-	KnownModels(ctx context.Context, inst Instance, h Host, workDir string) ([]KnownModel, bool)
+	// (as the task stores it), in the harness's own order. No models and no error
+	// means the instance is one whose models cannot be known, such as an account
+	// with an endpoint of its own. An error says why a list that should be there
+	// could not be read live and complete. It must never consume model usage.
+	KnownModels(ctx context.Context, inst Instance, h Host, workDir string) ([]KnownModel, error)
 }
 
-// KnownModels returns every model the instance accepts in workDir, or false when that
-// cannot be said for certain and a name must be taken as it is.
-func (c *Checker) KnownModels(ctx context.Context, inst Instance, workDir string) ([]KnownModel, bool) {
+// KnownModels asks the instance's adapter for its models (see
+// ModelVerifier.KnownModels). An adapter that cannot tell claims none.
+func (c *Checker) KnownModels(ctx context.Context, inst Instance, workDir string) ([]KnownModel, error) {
 	ad, err := c.Registry.Lookup(inst.Kind)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	verifier, ok := ad.(ModelVerifier)
 	if !ok {
-		return nil, false
+		return nil, nil
 	}
 	host, err := c.host(inst)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	return verifier.KnownModels(ctx, inst, host, workDir)
 }

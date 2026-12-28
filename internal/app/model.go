@@ -21,35 +21,42 @@ import (
 //
 // A pool runs the task on whichever member is free, so its model is refused only
 // when every member that can run was checked and none accepts it.
-func EnsureModelKnown(ctx context.Context, set provider.Set, ch *provider.Checker, t task.Task) error {
+//
+// unchecked is a note for the caller when the task is accepted only because a
+// check that should have worked did not.
+func EnsureModelKnown(ctx context.Context, set provider.Set, ch *provider.Checker, t task.Task) (unchecked string, err error) {
 	if t.Model == "" || t.IsScript() {
-		return nil
+		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, provider.CheckTimeout)
 	defer cancel()
 	target, members := modelTarget(set, t)
 	var valid []string
 	for _, inst := range members {
-		models, ok := ch.KnownModels(ctx, inst, t.WorkingDir)
-		if !ok {
+		models, err := ch.KnownModels(ctx, inst, t.WorkingDir)
+		if len(models) == 0 {
 			if t.Pool != "" && ctx.Err() == nil && ch.Check(ctx, inst).KnownUnready() {
 				continue // the pool passes it over, so it has no say
 			}
-			return nil
+			if err == nil {
+				return "", nil
+			}
+			unchecked = fmt.Sprintf("model %q could not be checked on provider %q (%v)", t.Model, inst.ID, err)
+			continue
 		}
 		for _, m := range models {
 			if m.ID == t.Model {
-				return nil
+				return "", nil
 			}
 			if !m.Hidden && !slices.Contains(valid, m.ID) {
 				valid = append(valid, m.ID)
 			}
 		}
 	}
-	if len(valid) == 0 {
-		return nil
+	if unchecked != "" || len(valid) == 0 {
+		return unchecked, nil
 	}
-	return fmt.Errorf("model %q is not available on %s; valid models, closest match first: %s (an empty model uses the provider's default)",
+	return "", fmt.Errorf("model %q is not available on %s; valid models, closest match first: %s (an empty model uses the provider's default)",
 		t.Model, target, strings.Join(closestFirst(t.Model, valid), ", "))
 }
 

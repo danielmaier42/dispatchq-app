@@ -356,7 +356,7 @@ func ensureRunnable(st *store.Store, t task.Task) error {
 		if err := app.EnsureTaskTarget(ctx, set, ch, t.Provider, t.Pool); err != nil {
 			return err
 		}
-		return app.EnsureModelKnown(ctx, set, ch, t)
+		return checkModel(ctx, set, ch, t)
 	})
 }
 
@@ -364,8 +364,18 @@ func ensureRunnable(st *store.Store, t task.Task) error {
 // the task where it runs.
 func ensureModelKnown(st *store.Store, t task.Task) error {
 	return checkTask(st, func(ctx context.Context, set provider.Set, ch *provider.Checker) error {
-		return app.EnsureModelKnown(ctx, set, ch, t)
+		return checkModel(ctx, set, ch, t)
 	})
+}
+
+// checkModel is app.EnsureModelKnown for a terminal: a model that is accepted
+// although its check failed is pointed out on stderr.
+func checkModel(ctx context.Context, set provider.Set, ch *provider.Checker, t task.Task) error {
+	unchecked, err := app.EnsureModelKnown(ctx, set, ch, t)
+	if unchecked != "" {
+		fmt.Fprintln(os.Stderr, "warning: "+unchecked)
+	}
+	return err
 }
 
 // checkTask runs a check against the configured providers, within

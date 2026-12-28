@@ -15,6 +15,7 @@ import (
 
 	"github.com/danielmaier42/claudeq/internal/provider"
 	"github.com/danielmaier42/claudeq/internal/provider/claudecode"
+	"github.com/danielmaier42/claudeq/internal/provider/codex"
 	"github.com/danielmaier42/claudeq/internal/store"
 	"github.com/danielmaier42/claudeq/internal/task"
 )
@@ -306,6 +307,88 @@ func TestRunUsesTheInstanceBinary(t *testing.T) {
 	res := runFake(t, out, 0)
 	if res.Status != store.StatusSuccess {
 		t.Fatalf("status = %q, want success (the instance binary should have run)", res.Status)
+	}
+}
+
+// fakeCodex stands in for the Codex CLI: it answers the catalog question and,
+// for a run, reports the arguments it was started with as its answer.
+func fakeCodex(t *testing.T) provider.Instance {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake shell binary is POSIX-only")
+	}
+	for _, name := range []string{"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"} {
+		t.Setenv(name, "") // each would make it another endpoint
+	}
+	bin := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+if [ "$1" = debug ]; then
+  catalog='"models":[{"slug":"gpt-6-sol"},{"slug":"gpt-6.10-sol"},{"slug":"gpt-6.2-sol"}]'
+  echo "{\"fetched_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",$catalog}" > "$CODEX_HOME/models_cache.json"
+  echo "{$catalog}"
+  exit 0
+fi
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+while [ $# -gt 0 ]; do
+  if [ "$1" = --model ]; then model=$2; fi
+  shift
+done
+echo '{"type":"thread.started","thread_id":"thread-1"}'
+echo '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ran '"$model"'"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil { //nolint:gosec // a test stand-in that must be executable
+		t.Fatalf("write fake codex: %v", err)
+	}
+	return provider.Instance{ID: "codex", Kind: provider.KindCodex, Name: "Codex", BinaryPath: bin, ConfigDir: t.TempDir(), Enabled: true}
+}
+
+// TestRunResolvesAModelAlias: Codex refuses a family name, so the CLI must get
+// the full id, and the run must say which one that was.
+func TestRunResolvesAModelAlias(t *testing.T) {
+	inst := fakeCodex(t)
+	e := &Executor{Registry: provider.NewRegistry(codex.New())}
+	tk := sampleTask()
+	tk.WorkingDir = t.TempDir()
+	for _, tc := range []struct{ model, ran, recorded string }{
+		{model: "sol", ran: "gpt-6.10-sol", recorded: "gpt-6.10-sol"},
+		{model: "gpt-sol", ran: "gpt-6.10-sol", recorded: "gpt-6.10-sol"},
+		{model: "gpt-6-sol", ran: "gpt-6-sol"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			var started string
+			res, err := e.Run(context.Background(), Request{
+				Task: tk, Provider: inst, SessionID: "sid", Model: tc.model, Log: &bytes.Buffer{},
+				Started: func(_ int, model string) { started = model },
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if res.FinalOutput != "ran "+tc.ran {
+				t.Errorf("codex %s, want %s", res.FinalOutput, tc.ran)
+			}
+			if started != tc.recorded {
+				t.Errorf("reported %q at the start, want %q", started, tc.recorded)
+			}
+		})
+	}
+}
+
+// TestRunRefusesAnAliasThatMatchesNothing: the run fails before the CLI starts.
+func TestRunRefusesAnAliasThatMatchesNothing(t *testing.T) {
+	e := &Executor{Registry: provider.NewRegistry(codex.New())}
+	tk := sampleTask()
+	tk.WorkingDir = t.TempDir()
+	started := false
+	_, err := e.Run(context.Background(), Request{
+		Task: tk, Provider: fakeCodex(t), SessionID: "sid", Model: "nova", Log: &bytes.Buffer{},
+		Started: func(int, string) { started = true },
+	})
+	if err == nil || !strings.Contains(err.Error(), `"nova"`) || !strings.Contains(err.Error(), `"Codex"`) {
+		t.Fatalf("err = %v, want it to name the alias and the provider", err)
+	}
+	if started {
+		t.Error("the CLI was started with an alias it cannot run")
 	}
 }
 

@@ -12,7 +12,8 @@ import (
 
 // EnsureModelKnown refuses a task whose model its provider is certain not to
 // accept, naming the valid ones so the caller can correct itself. Such a job
-// would only fail seconds after it starts.
+// would only fail seconds after it starts. An alias of a valid model is accepted
+// and stored as it is; a run resolves it when it starts.
 //
 // Whatever cannot be checked is accepted: a harness without an authoritative
 // catalog (see provider.ModelVerifier), a catalog that could not be read, an
@@ -44,10 +45,10 @@ func EnsureModelKnown(ctx context.Context, set provider.Set, ch *provider.Checke
 			unchecked = fmt.Sprintf("model %q could not be checked on provider %q (%v)", t.Model, inst.ID, err)
 			continue
 		}
+		if _, ok := provider.FindModel(models, t.Model); ok {
+			return "", nil
+		}
 		for _, m := range models {
-			if m.ID == t.Model {
-				return "", nil
-			}
 			if !m.Hidden && !slices.Contains(valid, m.ID) {
 				valid = append(valid, m.ID)
 			}

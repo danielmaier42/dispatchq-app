@@ -22,7 +22,7 @@ import {useRunData} from './hooks/use-run-data'
 import {useStickToBottom} from './hooks/use-stick-to-bottom'
 import {runMetrics, runTimeTip} from './metrics'
 import {chatTranscript, parseLog} from './parse-log'
-import {runFolder} from './runs'
+import {runFolder, runModel} from './runs'
 import {closeRunLog, useRunLog} from './store'
 import {NO_CREDIT, useNoCredit} from '@/features/dashboard/use-no-credit'
 
@@ -160,7 +160,7 @@ function RunSummary({run}: {run: Run}) {
   const parts = [
     ...runMetrics(run, now).short,
     folder,
-    p?.name ? [p.name, p.model].filter(Boolean).join(' · ') : '',
+    p?.name ? [p.name, runModel(run)].filter(Boolean).join(' · ') : '',
   ].filter(Boolean)
   return (
     <span className="mt-1 flex min-w-0 items-center gap-2">

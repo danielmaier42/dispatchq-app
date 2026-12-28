@@ -233,7 +233,7 @@ func TestRepairCompletedOneShots(t *testing.T) {
 			st.OweRemoval(id)
 		}
 		st.OweRemoval("gone") // its task already left the queue
-		st.SetPendingResume("waiting", "sess", "claude")
+		st.SetPendingResume("waiting", "sess", "claude", SessionModel{})
 		st.SetLiveRun(LiveRun{Run: Run{RunID: "r-running", TaskID: "running"}, PID: 4242, ProcessStart: "x"})
 		return nil
 	}); err != nil {
@@ -303,8 +303,8 @@ func TestRetireTaskRecordsAnOwedRemoval(t *testing.T) {
 // whatever session id the harness reports, but is an ordinary limit resume.
 func TestALimitKeepsTheSpentContinuation(t *testing.T) {
 	st := newState()
-	st.SetInterruptedResume("a", "sess", "claude", "run-1")
-	st.SetPendingResume("a", "sess-forked", "claude")
+	st.SetInterruptedResume("a", "sess", "claude", "run-1", SessionModel{})
+	st.SetPendingResume("a", "sess-forked", "claude", SessionModel{})
 	p, _ := st.PendingResume("a")
 	if p.InterruptedRun != "run-1" || p.AfterInterrupt || p.SessionID != "sess-forked" {
 		t.Fatalf("pending after a limit = %+v, want a limit resume that keeps run-1 as spent", p)

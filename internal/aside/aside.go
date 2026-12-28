@@ -60,16 +60,20 @@ func (r *Runner) Ask(ctx context.Context, inst provider.Instance, req provider.A
 		req.SessionID = r.newID()
 	}
 
+	host, err := r.Registry.HostFor(inst)
+	if err != nil {
+		return provider.Aside{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	// It runs in no project, so no project's configuration has a say.
+	if req.Model, err = provider.ResolveModel(ctx, ad, inst, host, "", req.Model); err != nil {
+		return provider.Aside{}, err
+	}
 	cmd, err := ad.AsideCommand(inst, req)
 	if err != nil {
 		if errors.Is(err, provider.ErrUnsupported) {
 			return provider.Aside{}, fmt.Errorf("%w: %s", ErrUnavailable, inst.Label())
 		}
 		return provider.Aside{}, err
-	}
-	host, err := r.Registry.HostFor(inst)
-	if err != nil {
-		return provider.Aside{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	// The scratch directory is this computer's. An instance that runs in
 	// another environment gets that environment's own (see provider.Host).

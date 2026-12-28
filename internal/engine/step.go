@@ -315,6 +315,7 @@ func (e *Engine) holdStep(t task.Task, rec *store.Run, providerID string, named,
 		// what this one did is not done again.
 		if !t.IsScript() && rec.SessionID != "" && (named || rec.SessionID == s.SessionID) {
 			s.SessionID, s.ProviderID = rec.SessionID, providerID
+			s.SessionModel = rec.Provider.SessionModel()
 		}
 		s.LastError = rec.Error
 		s.WorkflowID = rec.WorkflowID

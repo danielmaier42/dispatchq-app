@@ -57,8 +57,13 @@ type processes interface {
 }
 
 // recordLive writes down the process of a run that has just started, so a
-// daemon that did not start it can find it again.
+// daemon that did not start it can find it again. rec is the run as known now:
+// the model an alias was resolved to came after the first record, and is shown
+// from here on.
 func (e *Engine) recordLive(t task.Task, rec store.Run, pid int) {
+	e.mu.Lock()
+	e.inflight[rec.RunID] = rec
+	e.mu.Unlock()
 	if !recoverRuns {
 		return
 	}

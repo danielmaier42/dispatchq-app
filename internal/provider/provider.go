@@ -255,8 +255,9 @@ type Description struct {
 }
 
 // Model is a model an adapter offers as a suggestion. The id is what a task
-// stores; the label is what the app shows. A catalog is never validation: a
-// model a task names but this list does not is passed to the harness anyway.
+// stores; the label is what the app shows. The list only suggests: which names
+// are refused is ModelVerifier's to say, and what an alias stands for is
+// ModelResolver's.
 type Model struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -422,6 +423,28 @@ type Adapter interface {
 	ParseAside(out []byte) (Aside, error)
 	// NewParser returns a parser for one run's output.
 	NewParser() Parser
+}
+
+// ModelResolver is implemented by an adapter whose harness does not understand
+// every model name dispatchq accepts for it.
+type ModelResolver interface {
+	// ResolveModel returns the model id to hand the harness for a configured
+	// name, for a run in workDir (as the task stores it). It may ask the CLI
+	// through h but must never consume model usage. A name the harness takes as
+	// it is comes back unchanged; one it is certain to refuse may be an error.
+	ResolveModel(ctx context.Context, inst Instance, h Host, workDir, model string) (string, error)
+}
+
+// ResolveModel turns a configured model name into the one the harness is given.
+// Everything that starts a harness goes through it, whichever setting the name
+// came from. Adapters whose harness resolves its own aliases get the name
+// unchanged.
+func ResolveModel(ctx context.Context, ad Adapter, inst Instance, h Host, workDir, model string) (string, error) {
+	r, ok := ad.(ModelResolver)
+	if !ok {
+		return model, nil
+	}
+	return r.ResolveModel(ctx, inst, h, workDir, model)
 }
 
 // ErrUnsupported is returned by an adapter asked for something its harness

@@ -341,14 +341,15 @@ type Request struct {
 	// Log receives the raw CLI output (stdout + stderr), streamed live.
 	Log io.Writer
 	// Started, when set, is told the process id of the run's top process as
-	// soon as it runs, so the caller can record it (see store.LiveRun).
-	Started func(pid int)
+	// soon as it runs, so the caller can record it (see store.LiveRun), and the
+	// full id behind Model when dispatchq resolved an alias ("" otherwise).
+	Started func(pid int, model string)
 }
 
 // started reports the run's process to req.Started.
-func (r Request) started(pid int) {
+func (r Request) started(pid int, model string) {
 	if r.Started != nil {
-		r.Started(pid)
+		r.Started(pid, model)
 	}
 }
 
@@ -385,22 +386,55 @@ func (e *Executor) adapterFor(req Request) (provider.Adapter, error) {
 	return ad, nil
 }
 
+// prepared is a run ready to start: who runs it, where, and how.
+type prepared struct {
+	adapter    provider.Adapter
+	host       provider.Host
+	workDir    string
+	invocation provider.Command
+	// resolvedModel is the full id the request's model stands for, or "" when the
+	// request named no alias dispatchq resolves.
+	resolvedModel string
+}
+
+// prepare resolves everything a request needs before a process is spawned.
+func (e *Executor) prepare(ctx context.Context, req Request) (prepared, error) {
+	ad, err := e.adapterFor(req)
+	if err != nil {
+		return prepared{}, err
+	}
+	// The run's environment: the daemon's own system for a native instance,
+	// a Linux distribution for a WSL one. The task's folder is translated
+	// into that environment's form before the adapter embeds it.
+	host, err := e.Registry.HostFor(req.Provider)
+	if err != nil {
+		return prepared{}, err
+	}
+	workDir, err := host.WorkDir(ctx, req.Task.WorkingDir)
+	if err != nil {
+		return prepared{}, err
+	}
+	p := prepared{adapter: ad, host: host, workDir: workDir}
+	// Resolved here, for every run, so a task keeps the alias it was given and
+	// each occurrence gets the newest release at the time it starts.
+	model, err := provider.ResolveModel(ctx, ad, req.Provider, host, req.Task.WorkingDir, req.Model)
+	if err != nil {
+		return prepared{}, err
+	}
+	if model != req.Model {
+		req.Model, p.resolvedModel = model, model
+	}
+	if p.invocation, err = ad.Command(req.Provider, req.providerRequest(host, workDir)); err != nil {
+		return prepared{}, err
+	}
+	return p, nil
+}
+
 // Command returns the invocation a request produces, without running it.
 // Exposed for testing and transparency.
 func (e *Executor) Command(req Request) (provider.Command, error) {
-	ad, err := e.adapterFor(req)
-	if err != nil {
-		return provider.Command{}, err
-	}
-	host, err := e.Registry.HostFor(req.Provider)
-	if err != nil {
-		return provider.Command{}, err
-	}
-	dir, err := host.WorkDir(context.Background(), req.Task.WorkingDir)
-	if err != nil {
-		return provider.Command{}, err
-	}
-	return ad.Command(req.Provider, req.providerRequest(host, dir))
+	p, err := e.prepare(context.Background(), req)
+	return p.invocation, err
 }
 
 // runEnv is the native environment for a run: the daemon's own environment,
@@ -467,25 +501,11 @@ func (e *Executor) Run(ctx context.Context, req Request) (provider.Result, error
 	if req.Task.IsScript() {
 		return e.runScript(ctx, req)
 	}
-	ad, err := e.adapterFor(req)
+	p, err := e.prepare(ctx, req)
 	if err != nil {
 		return provider.Result{}, err
 	}
-	// The run's environment: the daemon's own system for a native instance,
-	// a Linux distribution for a WSL one. The task's folder is translated
-	// into that environment's form before the adapter embeds it.
-	host, err := e.Registry.HostFor(req.Provider)
-	if err != nil {
-		return provider.Result{}, err
-	}
-	workDir, err := host.WorkDir(ctx, req.Task.WorkingDir)
-	if err != nil {
-		return provider.Result{}, err
-	}
-	invocation, err := ad.Command(req.Provider, req.providerRequest(host, workDir))
-	if err != nil {
-		return provider.Result{}, err
-	}
+	invocation := p.invocation
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -493,7 +513,7 @@ func (e *Executor) Run(ctx context.Context, req Request) (provider.Result, error
 	// starts (a batch file cannot be started directly, and cmd.exe would
 	// reinterpret the prompt), and passes the run variables that let the run
 	// queue follow-up tasks (self-queue).
-	proc, err := host.Command(runCtx, invocation, provider.CmdOptions{Dir: workDir, Vars: e.runVars(req)})
+	proc, err := p.host.Command(runCtx, invocation, provider.CmdOptions{Dir: p.workDir, Vars: e.runVars(req)})
 	if err != nil {
 		return provider.Result{}, fmt.Errorf("start %s: %w", invocation.Path, err)
 	}
@@ -517,7 +537,7 @@ func (e *Executor) Run(ctx context.Context, req Request) (provider.Result, error
 		return provider.Result{}, fmt.Errorf("start %s: %w", invocation.Path, err)
 	}
 	defer release()
-	req.started(cmd.Process.Pid)
+	req.started(cmd.Process.Pid, p.resolvedModel)
 
 	// Idle watchdog: kill the process if it stops producing output for too long.
 	var idleKilled atomic.Bool
@@ -529,7 +549,7 @@ func (e *Executor) Run(ctx context.Context, req Request) (provider.Result, error
 		go idleWatch(req.IdleTimeout, &lastActivity, &idleKilled, cancel, done)
 	}
 
-	parser := ad.NewParser()
+	parser := p.adapter.NewParser()
 	collector := provider.NewCollector(req.SessionID, req.Provider.Name)
 	scanned := make(chan error, 1)
 	go func() {

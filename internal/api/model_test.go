@@ -15,7 +15,7 @@ import (
 type catalogStub struct{ stubAdapter }
 
 func (catalogStub) KnownModels(context.Context, provider.Instance, provider.Host, string) ([]provider.KnownModel, error) {
-	return []provider.KnownModel{{ID: "gpt-6.2-sol"}}, nil
+	return []provider.KnownModel{{ID: "gpt-6.2-sol", Aliases: []string{"sol", "gpt-sol"}}}, nil
 }
 
 func TestSavingATaskChecksItsModel(t *testing.T) {
@@ -44,11 +44,17 @@ func TestSavingATaskChecksItsModel(t *testing.T) {
 		return cfg.Tasks[0].Model
 	}
 
-	refused(do(t, srv, "POST", "/api/tasks", body("sol", "p")))
+	refused(do(t, srv, "POST", "/api/tasks", body("gpt-nope", "p")))
 	if r := do(t, srv, "POST", "/api/tasks", body("gpt-6.2-sol", "p")); r.Status != http.StatusCreated {
 		t.Fatalf("a valid model = %d %s", r.Status, r.Body)
 	}
-	refused(do(t, srv, "PUT", "/api/tasks/a", body("sol", "p")))
+	refused(do(t, srv, "PUT", "/api/tasks/a", body("gpt-nope", "p")))
+	if r := do(t, srv, "PUT", "/api/tasks/a", body("sol", "p")); r.Status != http.StatusOK || model() != "sol" {
+		t.Fatalf("a family = %d %s, stored %q, want it kept as given", r.Status, r.Body, model())
+	}
+	if r := do(t, srv, "PUT", "/api/tasks/a", body("gpt-6.2-sol", "p")); r.Status != http.StatusOK {
+		t.Fatalf("back to the full id = %d %s", r.Status, r.Body)
+	}
 	if got := model(); got != "gpt-6.2-sol" {
 		t.Fatalf("model = %q, want the refused save to change nothing", got)
 	}

@@ -142,7 +142,7 @@ func TestAPoolSessionResumesOrMovesOn(t *testing.T) {
 				t.Fatalf("SaveConfig: %v", err)
 			}
 			if err := st.UpdateState(func(s *store.State) error {
-				s.SetPendingResume("a", "sess-waiting", "second")
+				s.SetPendingResume("a", "sess-waiting", "second", store.SessionModel{})
 				return nil
 			}); err != nil {
 				t.Fatalf("UpdateState: %v", err)

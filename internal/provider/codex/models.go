@@ -42,6 +42,17 @@ const (
 // The catalog is read on every call, never remembered: it changes under a
 // running daemon.
 func (a *Adapter) KnownModels(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) ([]provider.KnownModel, error) {
+	models, err := a.accountCatalog(ctx, inst, h, workDir)
+	if err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
+// accountCatalog is KnownModels, except that with errNoCatalog it also returns
+// what Codex printed instead of the live catalog, if anything. That is good
+// enough to suggest a model or to resolve an alias, never to refuse a name.
+func (a *Adapter) accountCatalog(ctx context.Context, inst provider.Instance, h provider.Host, workDir string) ([]provider.KnownModel, error) {
 	bin := a.ResolveBinary(inst)
 	if bin == "" {
 		return nil, nil
@@ -51,7 +62,7 @@ func (a *Adapter) KnownModels(ctx context.Context, inst provider.Instance, h pro
 	}
 	status, err := h.Probe(ctx, a.probeCommand(inst, bin, "login", "status"))
 	if err != nil && !saysNotLoggedIn(string(status)) {
-		return nil, errors.New("login status not available")
+		return nil, errNoLogin
 	}
 	if !strings.Contains(strings.ToLower(string(status)), "using chatgpt") {
 		return nil, nil
@@ -61,18 +72,22 @@ func (a *Adapter) KnownModels(ctx context.Context, inst provider.Instance, h pro
 		return nil, errNoCatalog
 	}
 	var cat modelCatalog
-	if err := decodeJSON(out, &cat); err != nil || len(cat.Models) == 0 || !a.fetchedLive(ctx, inst, h, cat) {
+	if err := decodeJSON(out, &cat); err != nil || len(cat.Models) == 0 {
 		return nil, errNoCatalog
 	}
-	models := make([]provider.KnownModel, 0, len(cat.Models))
-	for _, m := range cat.Models {
-		models = append(models, provider.KnownModel{ID: m.Slug, Hidden: m.Visibility == "hide"})
+	if !a.fetchedLive(ctx, inst, h, cat) {
+		return known(cat.Models), errNoCatalog
 	}
-	return models, nil
+	return known(cat.Models), nil
 }
 
-// errNoCatalog is a ChatGPT login whose catalog could not be had live.
-var errNoCatalog = errors.New("catalog not available")
+var (
+	// errNoCatalog is a ChatGPT login whose catalog could not be had live.
+	errNoCatalog = errors.New("catalog not available")
+	// errNoLogin is an instance on OpenAI's endpoint that did not say how it is
+	// signed in.
+	errNoLogin = errors.New("login status not available")
+)
 
 // fetchedLive reports whether cat is the account's catalog. When Codex cannot
 // fetch one, `codex debug models` prints an old or the bundled list instead and

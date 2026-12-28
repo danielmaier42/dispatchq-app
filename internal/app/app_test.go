@@ -252,7 +252,7 @@ func TestAddTaskUnderAUsedIdStartsClean(t *testing.T) {
 	if err := s.UpdateState(func(st *store.State) error {
 		st.MarkCompletedOnce("again")
 		st.RecordStart("again", time.Now())
-		st.SetPendingResume("again", "old-session", "claude")
+		st.SetPendingResume("again", "old-session", "claude", store.SessionModel{})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

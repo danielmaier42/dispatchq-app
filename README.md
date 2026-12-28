@@ -946,9 +946,10 @@ to Codex exactly as written. If the account's catalog cannot be fetched, an alia
 is resolved against the last one Codex has, the one it bundles or a list built
 into DispatchQ, in that order.
 
-A name that is neither a model nor a family of the catalog, on a provider's
-default model for example, fails the run before the CLI starts. The error names
-the model and the provider.
+A run whose model, such as a provider's default, is neither a model nor a family
+of the catalog fails before the CLI starts, and the error names the model and the
+provider. A full id with a version, such as `gpt-6.2-sol`, is not looked up at
+that point; Codex itself refuses one it does not know.
 
 ### Environment variables
 

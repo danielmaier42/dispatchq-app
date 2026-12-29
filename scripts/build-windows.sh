@@ -149,10 +149,17 @@ SYSO="$ROOT/cmd/dispatchqapp/rsrc_windows_$WIN_GOARCH.syso"
 trap 'rm -f "$SYSO"' EXIT
 printf '1 ICON "%s"\n' "$STAGE/dispatchq.ico" > "$WORK/app-$WIN_LABEL.rc"
 "$WINDRES_W" -i "$WORK/app-$WIN_LABEL.rc" -o "$SYSO"
+# WebView2.h includes EventToken.h, which the MinGW headers name eventtoken.h. macOS
+# finds it anyway; a case-sensitive file system needs a forwarding header.
+if [ "$HOST_OS" != Darwin ]; then
+  mkdir -p "$WORK/include"
+  echo '#include <eventtoken.h>' > "$WORK/include/EventToken.h"
+  export CPLUS_INCLUDE_PATH="$WORK/include"
+fi
 CGO_ENABLED=1 CC="$CC_W" CXX="$CXX_W" \
   go build -trimpath -ldflags "$LDFLAGS -H=windowsgui" -o "$STAGE/dispatchqapp.exe" "$ROOT/cmd/dispatchqapp"
 rm -f "$SYSO"
-unset GOOS GOARCH
+unset GOOS GOARCH CPLUS_INCLUDE_PATH
 
 # A payload for the wrong machine type would install but never start.
 for exe in dispatchqapp dispatchqd dispatchq; do

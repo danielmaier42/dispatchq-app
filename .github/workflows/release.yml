@@ -89,9 +89,9 @@ jobs:
   # payload inside the checkout, so the two builds never share one.
   windows:
     name: windows (${{ matrix.label }})
-    # Cross-compiled from macOS with the toolchains the pull request builds use:
-    # Homebrew's mingw-w64 for x64, the pinned llvm-mingw release for ARM64.
-    runs-on: macos-latest
+    # Cross-compiled from Linux with the toolchain the pull request builds use:
+    # the pinned llvm-mingw release for both architectures.
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
@@ -99,10 +99,6 @@ jobs:
             label: x64
           - arch: arm64
             label: arm64
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      HOMEBREW_NO_ANALYTICS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,20 +117,17 @@ jobs:
 
       - name: Install build tools
         run: |
-          tools="makensis librsvg imagemagick"
-          if [ "${{ matrix.arch }}" = amd64 ]; then tools="$tools mingw-w64"; fi
-          # shellcheck disable=SC2086 # word splitting is intended
-          brew install $tools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis librsvg2-bin imagemagick
+          dpkg-query -W nsis librsvg2-bin imagemagick
 
       # The script verifies the llvm-mingw download's checksum; the cache only
       # saves the fetch.
       - name: Read the pinned llvm-mingw release
-        if: matrix.arch == 'arm64'
         id: llvm
         run: echo "release=$(sed -n 's/^LLVM_MINGW_RELEASE=//p' scripts/build-windows.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Cache llvm-mingw
-        if: matrix.arch == 'arm64'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/windows/cache/toolchains

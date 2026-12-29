@@ -105,7 +105,8 @@ else
     if [ ! -s "$ARCHIVE" ]; then
       echo "==> Downloading llvm-mingw $LLVM_MINGW_RELEASE"
       mkdir -p "$TOOLS/dl"
-      curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_RELEASE/$NAME.tar.xz" -o "$ARCHIVE"
+      curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_RELEASE/$NAME.tar.xz" -o "$ARCHIVE.part"
+      mv "$ARCHIVE.part" "$ARCHIVE"
     fi
     # Every build verifies the archive and unpacks it afresh, so neither a cached
     # download nor an earlier unpacked copy is trusted.

@@ -88,17 +88,17 @@ jobs:
         run: npm run build
 
   # Beta test downloads of the Windows edition: both installers, built from the
-  # commit under test by scripts/build-windows.sh exactly as on a maintainer's
-  # Mac, and uploaded as workflow artifacts of this run. Nothing is released or
-  # published here; the tag-driven release workflow builds the same installers
-  # for every release.
+  # commit under test by scripts/build-windows.sh and uploaded as workflow
+  # artifacts of this run. Nothing is released or published here; the tag-driven
+  # release workflow builds the same installers for every release.
   windows-installer:
     name: windows-installer (${{ matrix.label }})
-    # The script cross-compiles from macOS: Homebrew's mingw-w64 for x64 and the
-    # pinned official llvm-mingw macOS build for ARM64, the toolchains local
-    # builds use. Both payloads are native to their target (cgo WebView2 window
-    # included); only the NSIS stub is x86.
-    runs-on: macos-latest
+    # The script cross-compiles from Linux, with the pinned official llvm-mingw
+    # build for both architectures; macOS runners are too scarce for a job that
+    # does not need one. Both payloads are native to their target (cgo WebView2
+    # window included); only the NSIS stub is x86. The image is pinned because its
+    # version decides which apt tools the build uses.
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -132,25 +132,30 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # makensis comes from Homebrew (preinstalled on the image, not on PATH): it
+      # packs the official NSIS stub and plugins, which Ubuntu's package replaces
+      # with its own, older builds.
       - name: Install build tools
         run: |
-          tools="makensis librsvg imagemagick"
-          if [ "${{ matrix.arch }}" = amd64 ]; then tools="$tools mingw-w64"; fi
-          # shellcheck disable=SC2086 # word splitting is intended
-          brew install $tools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends librsvg2-bin imagemagick
+          dpkg-query -W librsvg2-bin imagemagick
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install makensis
+          "$brew" list --versions makensis
+          echo "$("$brew" --prefix makensis)/bin" >> "$GITHUB_PATH"
 
-      # The ARM64 toolchain is the llvm-mingw release pinned in the script; the
-      # script verifies the download's checksum, the cache only saves the fetch.
+      # The C/C++ toolchain is the llvm-mingw release pinned in the script. The
+      # cache only holds the downloaded archive; the script verifies its checksum
+      # and unpacks it on every build, cached or not.
       - name: Read the pinned llvm-mingw release
-        if: matrix.arch == 'arm64'
         id: llvm
         run: echo "release=$(sed -n 's/^LLVM_MINGW_RELEASE=//p' scripts/build-windows.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Cache llvm-mingw
-        if: matrix.arch == 'arm64'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/windows/cache/toolchains
+          path: build/windows/cache/toolchains/dl
           key: llvm-mingw-${{ steps.llvm.outputs.release }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Build the installer

@@ -2701,22 +2701,28 @@ only when all three succeeded.
 You do not need this to use DispatchQ on Windows; it is for testing a change
 before it is released. Every CI run builds both installers and keeps them as
 workflow artifacts of that run (`dispatchq-<version>-windows-<x64|arm64>-beta`,
-kept 14 days, for signed-in GitHub users). To build one yourself on a Mac (or
-Linux) and copy it over:
+kept 14 days, for signed-in GitHub users). CI and releases build them on Ubuntu
+26.04. To build one yourself on a Mac or x86_64 Linux and copy it over:
 
 ```sh
-brew install mingw-w64 makensis librsvg imagemagick   # once
+brew install mingw-w64 makensis librsvg imagemagick   # once, on a Mac
+
+# once, on Ubuntu 26.04 (makensis from Homebrew: it packs the official NSIS binaries)
+sudo apt-get install librsvg2-bin imagemagick git curl ca-certificates perl xz-utils
+brew install makensis
+
 scripts/build-windows.sh                              # x64, writes dist/windows/
 scripts/build-windows.sh --arch arm64                 # ARM64, writes dist/windows-arm64/
 ```
 
 That produces `dispatchq-<version>-windows-<x64|arm64>-beta.exe`, a
 `SHA256SUMS` file and a `BUILD-INFO.json` naming the source commit and
-toolchain. The ARM64 build needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)
-for the window's C++ part; on a Mac the script downloads the pinned official
-release into `build/windows/cache` (checksum verified, nothing installed
-system-wide), or uses `DISPATCHQ_LLVM_MINGW=<dir>` or one on `PATH`. The build
-checks that the three programs carry the target's machine type.
+toolchain. The ARM64 build, and on Linux also the x64 build, needs
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) for the window's C++ part;
+the script downloads the pinned official release into `build/windows/cache`
+(checksum verified, nothing installed system-wide), or uses
+`DISPATCHQ_LLVM_MINGW=<dir>` or one on `PATH`. The build checks that the three
+programs carry the target's machine type.
 
 ## Architecture
 

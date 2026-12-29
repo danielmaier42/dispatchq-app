@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a DispatchQ Windows installer (cross-compiled from macOS or Linux) for x64
-# or ARM64. CI runs this script on macOS for both architectures: every pull
-# request keeps the results as workflow artifacts for beta testing, and the
+# or ARM64. CI runs this script on Linux (x86_64) for both architectures: every
+# pull request keeps the results as workflow artifacts for beta testing, and the
 # release workflow attaches both to each version's GitHub Release.
 #
 # Output (default dist/windows/ for x64, dist/windows-arm64/ for ARM64):
@@ -14,17 +14,21 @@
 #                              DISPATCHQ_WINDOWS_ARCH). x64 is an alias of amd64.
 #   DISPATCHQ_VERSION          version stamp (default dev-<branch>, like build-app.sh)
 #   DISPATCHQ_WEBVIEW2=none    do not bundle the WebView2 bootstrapper (no download)
-#   DISPATCHQ_LLVM_MINGW=DIR   ARM64 only: llvm-mingw installation to use. Without
-#                              it the script uses aarch64-w64-mingw32-clang from PATH
-#                              or downloads the pinned llvm-mingw release below into
+#   DISPATCHQ_LLVM_MINGW=DIR   llvm-mingw installation to use where the build needs
+#                              one (see below). Without it the script uses
+#                              <triple>-clang from PATH or downloads the pinned
+#                              llvm-mingw release below into
 #                              build/windows/cache (checksum verified, nothing is
 #                              installed system-wide).
 #
 # Requires: go, Node.js (npm), makensis (NSIS 3), rsvg-convert and ImageMagick for
 # the icon, curl. The window uses cgo and needs a C/C++ cross compiler:
-#   x64:   mingw-w64 (x86_64-w64-mingw32-gcc/g++/windres)
-#   ARM64: llvm-mingw (aarch64-w64-mingw32-clang/clang++/windres)
+#   x64 on macOS:           mingw-w64 (x86_64-w64-mingw32-gcc/g++/windres)
+#   x64 on Linux and ARM64: llvm-mingw (<triple>-clang/clang++/windres)
+# Every build links the Universal C Runtime. Homebrew's mingw-w64 does; Ubuntu's
+# links the legacy msvcrt.dll instead, so Linux never uses the distribution's.
 # On macOS: brew install mingw-w64 makensis librsvg imagemagick
+# On Ubuntu (x86_64): apt-get install nsis librsvg2-bin imagemagick
 set -euo pipefail
 
 export GOMAXPROCS="${GOMAXPROCS:-8}"
@@ -51,10 +55,11 @@ WORK="$ROOT/build/windows"
 STAGE="$WORK/stage-$WIN_LABEL"
 LOGO="$ROOT/web/public/logo.svg"
 
-# Pinned llvm-mingw release for ARM64 (official macOS universal and Linux builds of
+# Pinned llvm-mingw release (official macOS universal and Linux x86_64 builds of
 # https://github.com/mstorsjo/llvm-mingw). The checksums are the release's own.
 LLVM_MINGW_RELEASE=20261104
 LLVM_MINGW_SHA256_macos_universal=66cbd5178c4a71b0d473e68ede172f8eb7d15d023e67f39201d0a69e21f6bf3c
+LLVM_MINGW_SHA256_ubuntu_x86_64=919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
 
 if [ -n "${DISPATCHQ_VERSION:-}" ]; then
   VERSION="${DISPATCHQ_VERSION#v}"
@@ -66,15 +71,19 @@ SETUP="$(windows_installer_name "$VERSION" "$WIN_LABEL")"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "build-windows: $1 not found ($2)" >&2; exit 1; }; }
 need go "install Go"
-need makensis "brew install makensis"
-need rsvg-convert "brew install librsvg"
-need magick "brew install imagemagick"
+need makensis "brew install makensis, apt-get install nsis"
+need rsvg-convert "brew install librsvg, apt-get install librsvg2-bin"
+# ImageMagick 6 (Ubuntu 24.04) has no magick command, only convert.
+MAGICK=magick
+command -v magick >/dev/null 2>&1 || MAGICK=convert
+need "$MAGICK" "brew install imagemagick, apt-get install imagemagick"
 need curl "install curl"
 
 mkdir -p "$WORK/cache"
 
 # Resolves the C/C++ cross compiler and resource compiler into CC_W, CXX_W, WINDRES_W.
-if [ "$WIN_GOARCH" = amd64 ]; then
+HOST_OS="$(uname -s)"
+if [ "$WIN_GOARCH" = amd64 ] && [ "$HOST_OS" = Darwin ]; then
   CC_W=x86_64-w64-mingw32-gcc CXX_W=x86_64-w64-mingw32-g++ WINDRES_W=x86_64-w64-mingw32-windres
   TOOLCHAIN="mingw-w64 ($("$CC_W" -dumpversion 2>/dev/null || echo missing))"
   for t in "$CC_W" "$CXX_W" "$WINDRES_W"; do need "$t" "brew install mingw-w64"; done
@@ -85,9 +94,10 @@ else
   elif command -v "$WIN_TRIPLE-clang" >/dev/null 2>&1; then
     LLVM_BIN="$(dirname "$(command -v "$WIN_TRIPLE-clang")")"
   else
-    case "$(uname -s)" in
-      Darwin) PKG=macos-universal; SUM="$LLVM_MINGW_SHA256_macos_universal" ;;
-      *) echo "build-windows: no ARM64 cross compiler; set DISPATCHQ_LLVM_MINGW to an llvm-mingw installation" >&2; exit 1 ;;
+    case "$HOST_OS-$(uname -m)" in
+      Darwin-*) PKG=macos-universal; SUM="$LLVM_MINGW_SHA256_macos_universal" ;;
+      Linux-x86_64) PKG=ubuntu-22.04-x86_64; SUM="$LLVM_MINGW_SHA256_ubuntu_x86_64" ;;
+      *) echo "build-windows: no $WIN_TRIPLE cross compiler; set DISPATCHQ_LLVM_MINGW to an llvm-mingw installation" >&2; exit 1 ;;
     esac
     NAME="llvm-mingw-$LLVM_MINGW_RELEASE-ucrt-$PKG"
     TOOLS="$WORK/cache/toolchains"
@@ -123,7 +133,7 @@ rm -rf "$ICONS"; mkdir -p "$ICONS"
 for px in 16 24 32 48; do
   rsvg-convert -w "$px" -h "$px" "$LOGO" -o "$ICONS/$px.png"
 done
-magick "$ICONS/16.png" "$ICONS/24.png" "$ICONS/32.png" "$ICONS/48.png" "$STAGE/dispatchq.ico"
+"$MAGICK" "$ICONS/16.png" "$ICONS/24.png" "$ICONS/32.png" "$ICONS/48.png" "$STAGE/dispatchq.ico"
 
 echo "==> Building binaries (windows/$WIN_GOARCH, version v${VERSION})"
 LDFLAGS="-X github.com/danielmaier42/claudeq/internal/version.Version=v${VERSION}"

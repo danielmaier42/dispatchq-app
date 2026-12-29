@@ -21,14 +21,17 @@
 #                              build/windows/cache (checksum verified, nothing is
 #                              installed system-wide).
 #
-# Requires: go, Node.js (npm), makensis (NSIS 3), rsvg-convert and ImageMagick for
-# the icon, curl. The window uses cgo and needs a C/C++ cross compiler:
+# Requires: go, Node.js (npm), git, makensis (NSIS 3), rsvg-convert and ImageMagick 7
+# (magick) for the icon, curl, shasum, tar with xz. The window uses cgo and needs a C/C++ cross compiler:
 #   x64 on macOS:           mingw-w64 (x86_64-w64-mingw32-gcc/g++/windres)
 #   x64 on Linux and ARM64: llvm-mingw (<triple>-clang/clang++/windres)
 # Every build links the Universal C Runtime. Homebrew's mingw-w64 does; Ubuntu's
 # links the legacy msvcrt.dll instead, so Linux never uses the distribution's.
 # On macOS: brew install mingw-w64 makensis librsvg imagemagick
-# On Ubuntu (x86_64): apt-get install nsis librsvg2-bin imagemagick
+# On Ubuntu 26.04 (x86_64): brew install makensis, and
+#   apt-get install librsvg2-bin imagemagick git curl ca-certificates perl xz-utils
+# Homebrew's makensis packs the official NSIS stub and plugins into the installer;
+# Ubuntu's nsis package has its own, older builds of them.
 set -euo pipefail
 
 export GOMAXPROCS="${GOMAXPROCS:-8}"
@@ -71,12 +74,9 @@ SETUP="$(windows_installer_name "$VERSION" "$WIN_LABEL")"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "build-windows: $1 not found ($2)" >&2; exit 1; }; }
 need go "install Go"
-need makensis "brew install makensis, apt-get install nsis"
+need makensis "brew install makensis"
 need rsvg-convert "brew install librsvg, apt-get install librsvg2-bin"
-# ImageMagick 6 (Ubuntu 24.04) has no magick command, only convert.
-MAGICK=magick
-command -v magick >/dev/null 2>&1 || MAGICK=convert
-need "$MAGICK" "brew install imagemagick, apt-get install imagemagick"
+need magick "ImageMagick 7: brew install imagemagick, apt-get install imagemagick"
 need curl "install curl"
 
 mkdir -p "$WORK/cache"
@@ -101,15 +101,18 @@ else
     esac
     NAME="llvm-mingw-$LLVM_MINGW_RELEASE-ucrt-$PKG"
     TOOLS="$WORK/cache/toolchains"
-    if [ ! -x "$TOOLS/$NAME/bin/$WIN_TRIPLE-clang" ]; then
+    ARCHIVE="$TOOLS/dl/$NAME.tar.xz"
+    if [ ! -s "$ARCHIVE" ]; then
       echo "==> Downloading llvm-mingw $LLVM_MINGW_RELEASE"
       mkdir -p "$TOOLS/dl"
-      curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_RELEASE/$NAME.tar.xz" -o "$TOOLS/dl/$NAME.tar.xz"
-      echo "$SUM  $TOOLS/dl/$NAME.tar.xz" | shasum -a 256 -c - >/dev/null \
-        || { echo "build-windows: llvm-mingw checksum mismatch" >&2; rm -f "$TOOLS/dl/$NAME.tar.xz"; exit 1; }
-      rm -rf "${TOOLS:?}/$NAME"
-      tar -xJf "$TOOLS/dl/$NAME.tar.xz" -C "$TOOLS"
+      curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_RELEASE/$NAME.tar.xz" -o "$ARCHIVE"
     fi
+    # Every build verifies the archive and unpacks it afresh, so neither a cached
+    # download nor an earlier unpacked copy is trusted.
+    echo "$SUM  $ARCHIVE" | shasum -a 256 -c - >/dev/null \
+      || { echo "build-windows: llvm-mingw checksum mismatch" >&2; rm -f "$ARCHIVE"; exit 1; }
+    rm -rf "${TOOLS:?}/$NAME"
+    tar -xJf "$ARCHIVE" -C "$TOOLS"
     LLVM_BIN="$TOOLS/$NAME/bin"
   fi
   CC_W="$LLVM_BIN/$WIN_TRIPLE-clang" CXX_W="$LLVM_BIN/$WIN_TRIPLE-clang++" WINDRES_W="$LLVM_BIN/$WIN_TRIPLE-windres"
@@ -133,7 +136,7 @@ rm -rf "$ICONS"; mkdir -p "$ICONS"
 for px in 16 24 32 48; do
   rsvg-convert -w "$px" -h "$px" "$LOGO" -o "$ICONS/$px.png"
 done
-"$MAGICK" "$ICONS/16.png" "$ICONS/24.png" "$ICONS/32.png" "$ICONS/48.png" "$STAGE/dispatchq.ico"
+magick "$ICONS/16.png" "$ICONS/24.png" "$ICONS/32.png" "$ICONS/48.png" "$STAGE/dispatchq.ico"
 
 echo "==> Building binaries (windows/$WIN_GOARCH, version v${VERSION})"
 LDFLAGS="-X github.com/danielmaier42/claudeq/internal/version.Version=v${VERSION}"
@@ -151,15 +154,16 @@ printf '1 ICON "%s"\n' "$STAGE/dispatchq.ico" > "$WORK/app-$WIN_LABEL.rc"
 "$WINDRES_W" -i "$WORK/app-$WIN_LABEL.rc" -o "$SYSO"
 # WebView2.h includes EventToken.h, which the MinGW headers name eventtoken.h. macOS
 # finds it anyway; a case-sensitive file system needs a forwarding header.
+CXX_INCLUDES="${CPLUS_INCLUDE_PATH:-}"
 if [ "$HOST_OS" != Darwin ]; then
   mkdir -p "$WORK/include"
   echo '#include <eventtoken.h>' > "$WORK/include/EventToken.h"
-  export CPLUS_INCLUDE_PATH="$WORK/include"
+  CXX_INCLUDES="$WORK/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
 fi
-CGO_ENABLED=1 CC="$CC_W" CXX="$CXX_W" \
+CGO_ENABLED=1 CC="$CC_W" CXX="$CXX_W" CPLUS_INCLUDE_PATH="$CXX_INCLUDES" \
   go build -trimpath -ldflags "$LDFLAGS -H=windowsgui" -o "$STAGE/dispatchqapp.exe" "$ROOT/cmd/dispatchqapp"
 rm -f "$SYSO"
-unset GOOS GOARCH CPLUS_INCLUDE_PATH
+unset GOOS GOARCH
 
 # A payload for the wrong machine type would install but never start.
 for exe in dispatchqapp dispatchqd dispatchq; do

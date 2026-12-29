@@ -90,8 +90,9 @@ jobs:
   windows:
     name: windows (${{ matrix.label }})
     # Cross-compiled from Linux with the toolchain the pull request builds use:
-    # the pinned llvm-mingw release for both architectures.
-    runs-on: ubuntu-latest
+    # the pinned llvm-mingw release for both architectures. The image is pinned
+    # because its version decides which apt tools the build uses.
+    runs-on: ubuntu-26.04
     strategy:
       matrix:
         include:
@@ -99,6 +100,10 @@ jobs:
             label: x64
           - arch: arm64
             label: arm64
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,14 +120,21 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # makensis comes from Homebrew (preinstalled on the image, not on PATH): it
+      # packs the official NSIS stub and plugins, which Ubuntu's package replaces
+      # with its own, older builds.
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nsis librsvg2-bin imagemagick
-          dpkg-query -W nsis librsvg2-bin imagemagick
+          sudo apt-get install -y --no-install-recommends librsvg2-bin imagemagick
+          dpkg-query -W librsvg2-bin imagemagick
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install makensis
+          "$brew" list --versions makensis
+          echo "$("$brew" --prefix makensis)/bin" >> "$GITHUB_PATH"
 
-      # The script verifies the llvm-mingw download's checksum; the cache only
-      # saves the fetch.
+      # The cache only holds the downloaded llvm-mingw archive; the script verifies
+      # its checksum and unpacks it on every build, cached or not.
       - name: Read the pinned llvm-mingw release
         id: llvm
         run: echo "release=$(sed -n 's/^LLVM_MINGW_RELEASE=//p' scripts/build-windows.sh)" >> "$GITHUB_OUTPUT"
@@ -130,7 +142,7 @@ jobs:
       - name: Cache llvm-mingw
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/windows/cache/toolchains
+          path: build/windows/cache/toolchains/dl
           key: llvm-mingw-${{ steps.llvm.outputs.release }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Build the installer

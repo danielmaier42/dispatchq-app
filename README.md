@@ -2701,12 +2701,16 @@ only when all three succeeded.
 You do not need this to use DispatchQ on Windows; it is for testing a change
 before it is released. Every CI run builds both installers and keeps them as
 workflow artifacts of that run (`dispatchq-<version>-windows-<x64|arm64>-beta`,
-kept 14 days, for signed-in GitHub users). CI and releases build them on Linux.
-To build one yourself on a Mac or x86_64 Linux and copy it over:
+kept 14 days, for signed-in GitHub users). CI and releases build them on Ubuntu
+26.04. To build one yourself on a Mac or x86_64 Linux and copy it over:
 
 ```sh
 brew install mingw-w64 makensis librsvg imagemagick   # once, on a Mac
-sudo apt-get install nsis librsvg2-bin imagemagick    # once, on Ubuntu
+
+# once, on Ubuntu 26.04 (makensis from Homebrew: it packs the official NSIS binaries)
+sudo apt-get install librsvg2-bin imagemagick git curl ca-certificates perl xz-utils
+brew install makensis
+
 scripts/build-windows.sh                              # x64, writes dist/windows/
 scripts/build-windows.sh --arch arm64                 # ARM64, writes dist/windows-arm64/
 ```

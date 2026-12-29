@@ -419,7 +419,7 @@ Triggered on tag `v*`. Asset names follow `dispatchq-<version>-<platform>-<archi
    Macs are not supported) → `dispatchq-<ver>-macos-arm64.pkg`.
    `scripts/verify-pkg.sh` checks that all three programs are arm64 only and carry the tag's
    version and commit.
-2. **Build Windows** in parallel, cross-compiled on one `ubuntu-latest` runner per architecture, with
+2. **Build Windows** in parallel, cross-compiled on one `ubuntu-26.04` runner per architecture, with
    `scripts/build-windows.sh` → `dispatchq-<ver>-windows-x64-beta.exe` and
    `dispatchq-<ver>-windows-arm64-beta.exe`; `scripts/windows/verify-build.sh` checks PE and WSL
    helper machine types, version, commit, checksum and `BUILD-INFO.json`.
